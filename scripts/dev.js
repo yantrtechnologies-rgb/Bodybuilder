@@ -1,5 +1,6 @@
 // Starts the API (with auto-restart) and the Vite dev server together.
 // PORT picks the web port (default 5173); API_PORT picks the API port (default 5000).
+// Settings in a local .env file (never committed) are passed to the API, e.g. the WhatsApp keys.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +11,7 @@ const apiPort = process.env.API_PORT || '5000';
 const run = (args, env) => spawn(process.execPath, args, { cwd: root, stdio: 'inherit', env: { ...process.env, ...env } });
 
 const procs = [
-  run(['--watch-path=server/src', 'server/src/server.js'], { PORT: apiPort }),
+  run(['--env-file-if-exists=.env', '--watch-path=server/src', 'server/src/server.js'], { PORT: apiPort }),
   run(['node_modules/vite/bin/vite.js', '--port', webPort, '--strictPort'], { API_PORT: apiPort }),
 ];
 const stop = () => procs.forEach((p) => p.kill());

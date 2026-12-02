@@ -2,7 +2,9 @@
 
 WhatsApp messages to customers go through Meta's **WhatsApp Business Platform (Cloud API)**. It is not the WhatsApp Business phone app. Business-initiated messages (reminders, receipts) may only be sent using **message templates that Meta has approved**, and each one is charged per message.
 
-## What I need from you (5 things)
+**Status:** the app side is built and tested with a stand-in sender. It has not sent a real message yet — that needs the Meta details below. Decision taken: **one platform sender number for all gyms**.
+
+## What is needed from Meta
 
 | # | Item | Looks like | Where it comes from |
 |---|---|---|---|
@@ -10,9 +12,9 @@ WhatsApp messages to customers go through Meta's **WhatsApp Business Platform (C
 | 2 | **WhatsApp Business Account ID** (WABA ID) | a 15–16 digit number | Step 4 |
 | 3 | **Permanent access token** | a long string starting `EAA…` | Step 5 |
 | 4 | **Approved template names and language** | e.g. `payment_reminder`, `en` | Step 6 |
-| 5 | **Decision: one sender or one per gym?** | see "One number or many" below | you |
+| 5 | **App secret** | 32 characters | Meta app → App settings → Basic |
 
-Do **not** paste the access token into chat. Put it in the server's environment as `WHATSAPP_TOKEN` (on AWS: Secrets Manager). The other four are not secret.
+Do **not** paste the access token into chat. Put it in the server's environment as `WHATSAPP_TOKEN` (on AWS: Secrets Manager). The app secret is a secret too (`WHATSAPP_APP_SECRET`). The IDs and template names are not.
 
 ## Steps
 
@@ -33,16 +35,41 @@ Do **not** paste the access token into chat. Put it in the server's environment 
 
    Marketing messages (offers, win-back campaigns) need separate templates in the **Marketing** category, cost more, and members must have opted in. Leave those until the utility ones are working.
 7. **Add a payment method** — WhatsApp Manager → Payment settings. Meta bills you directly.
-8. **Send me items 1, 2 and 4**, and tell me the token is in place. I then build the WhatsApp channel next to email (same delivery log, same retry and de-duplication) and test it against Meta's test number before your real one.
+8. **Put the values on the server** (next section) and send one test message from the Platform console.
 
-## One number or many
+## Switching it on
 
-- **One platform number for all gyms** (recommended to start). Messages come from "Bodybuilder" and name the gym in the text, as in the templates above. One verification, one set of templates, one bill; you recover the cost in the subscription price.
-- **Each gym's own number.** Messages come from the gym itself, but every gym must go through steps 1–7 (or you become a Meta Tech Provider and onboard them with embedded signup, which is a larger project and its own Meta review).
+Set these on the server (locally: a `.env` file in the project folder, which is never committed; on AWS: Secrets Manager / task environment), then restart.
+
+| Setting | Value |
+|---|---|
+| `WHATSAPP_TOKEN` | item 3 |
+| `WHATSAPP_PHONE_NUMBER_ID` | item 1 |
+| `WHATSAPP_DISPLAY_NUMBER` | the sender number as members see it, e.g. `+91 90000 00000` |
+| `WHATSAPP_APP_SECRET` | item 5 — needed for delivery receipts and STOP replies |
+| `WHATSAPP_VERIFY_TOKEN` | any long random string you make up |
+
+Then:
+
+1. Sign in as the platform admin → **Settings** → the WhatsApp card should say **Connected**. Send a test message to your own phone. (With Meta's test number, first add your phone under API Setup → "To".)
+2. **Receipts and opt-out** need the app to be reachable on the internet, so do this after deployment: Meta app → WhatsApp → Configuration → Webhook → Callback URL `https://<your-domain>/api/webhooks/whatsapp`, Verify token = your `WHATSAPP_VERIFY_TOKEN`, then subscribe to the **messages** field. Until then messages still send; they just stay at "sent" instead of "delivered"/"read".
+3. Platform console → Plans: "WhatsApp reminders" is on for Professional and Premium. Switch it per plan as you like.
+
+## How the app uses it
+
+- **What is sent:** welcome, new invoice / payment due, payment overdue, payment received, membership ending — the five templates above. Announcements and campaigns are **not** sent on WhatsApp (they would need Marketing templates).
+- **To whom:** only members with the WhatsApp consent tick (member form, or the member's own profile), a usable mobile number, in a gym whose plan includes WhatsApp. Ten-digit numbers are treated as Indian (+91).
+- **Consent:** who recorded it and when is in the audit log. Only messages created after consent are sent. A member can untick it in their profile or reply **STOP**; a STOP applies in every gym that has that number.
+- **Reliability:** each notification is sent at most once; failures keep Meta's reason and are retried on the hourly run, up to three attempts. Nothing is shown as sent unless Meta accepted it. The Reminders page shows the WhatsApp status of every message.
+- **Run it now:** Reminders → "Run now" sends anything pending without waiting for the hourly job.
+
+## Each gym's own number (not built)
+
+Messages would come from the gym itself, but every gym must go through steps 1–7, or you become a Meta Tech Provider and onboard them with embedded signup — a larger project with its own Meta review.
 
 ## Cost and rules to know
 
 - Charged **per delivered template message**. In India, utility messages are a fraction of a rupee each and marketing messages cost several times more; Meta revises the rates, so check the current rate card in WhatsApp Manager before pricing your plans.
-- Replies you send within 24 hours of a member messaging you are free-form and not charged as templates.
-- Members must have agreed to be contacted on WhatsApp. I will add a consent tick on the member form and an opt-out before the first message goes out.
+- Replies you send within 24 hours of a member messaging you are free-form and not charged as templates. The app does not have an inbox for replies yet.
 - New numbers start with a daily limit on how many different people you can message; it rises automatically as you send good-quality messages.
+- The template wording must match the table above exactly (same number of {{n}} placeholders in the same order), or Meta rejects the message.

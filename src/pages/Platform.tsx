@@ -6,6 +6,7 @@ import type { SaasPlan } from '../lib/types';
 import { fmtDate, fmtDateTime } from '../lib/utils';
 import { Badge, Button, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Segmented, Stat } from '../components/ui';
 import PasswordForm, { TwoStepCard } from '../components/PasswordForm';
+import WhatsAppCard from '../components/WhatsAppCard';
 
 interface GymRow {
   id: number; name: string; slug: string; ownerName: string; email: string; phone: string | null; city: string | null; status: 'pending' | 'active' | 'suspended';
@@ -20,7 +21,7 @@ interface Overview {
 interface Settings { platformName: string; trialDays: number; graceDays: number; referralRewardDays: number; requireApproval: boolean }
 interface Audit { id: number; gymName: string | null; userName: string | null; action: string; detail: string | null; at: string }
 
-const FEATURES = [['leads', 'Sales CRM'], ['online_payments', 'Online payments'], ['coaching', 'Workouts, nutrition & progress'], ['reports', 'Reports & analytics'], ['bulk_import', 'Bulk import'], ['classes', 'Classes & bookings'], ['pt', 'Personal training'], ['finance', 'Expenses and profit & loss'], ['marketing', 'Coupons, campaigns & points'], ['shop', 'Shop & inventory'], ['equipment', 'Equipment maintenance'], ['multi_branch', 'Multiple branches']];
+const FEATURES = [['leads', 'Sales CRM'], ['online_payments', 'Online payments'], ['coaching', 'Workouts, nutrition & progress'], ['reports', 'Reports & analytics'], ['bulk_import', 'Bulk import'], ['classes', 'Classes & bookings'], ['pt', 'Personal training'], ['finance', 'Expenses and profit & loss'], ['marketing', 'Coupons, campaigns & points'], ['shop', 'Shop & inventory'], ['equipment', 'Equipment maintenance'], ['multi_branch', 'Multiple branches'], ['whatsapp', 'WhatsApp reminders']];
 const SUB_TONE = { trial: 'info', active: 'ok', grace: 'warn', locked: 'bad' } as const;
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 type Tab = 'gyms' | 'plans' | 'money' | 'settings' | 'audit';
@@ -129,6 +130,7 @@ export default function Platform() {
             <label className="flex items-center gap-3 text-sm sm:col-span-2"><input type="checkbox" className="h-4 w-4 accent-[var(--color-accent)]" checked={s.requireApproval} onChange={(e) => setForm({ ...s, requireApproval: e.target.checked })} /> New gyms must be approved before they can use the app</label>
             <div className="sm:col-span-2"><Button type="submit">Save settings</Button></div>
           </form>
+          <WhatsAppCard />
           <section className="card p-5"><h2 className="mb-4 font-semibold">Your password</h2><PasswordForm /></section>
           <TwoStepCard />
         </div>

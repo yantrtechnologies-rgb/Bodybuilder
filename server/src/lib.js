@@ -42,11 +42,15 @@ export async function audit(db, req, action, detail) {
     [req.gymId ?? null, req.user?.id ?? null, req.user?.name ?? 'system', action, detail ?? null, now()]);
 }
 
-export async function notify(db, gymId, memberId, kind, title, body, dedupeKey) {
+/**
+ * Every notification appears in the member app. `wa` names the approved WhatsApp template it also maps to
+ * and that template's parameters ('{member}', '{gym}', '{code}', { money }, { date } are filled in at send time).
+ */
+export async function notify(db, gymId, memberId, kind, title, body, dedupeKey, wa = null) {
   await db.q(
-    `INSERT INTO notifications (gym_id, member_id, kind, title, body, dedupe_key, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (gym_id, dedupe_key) DO NOTHING`,
-    [gymId, memberId, kind, title, body, dedupeKey, now()],
+    `INSERT INTO notifications (gym_id, member_id, kind, title, body, dedupe_key, created_at, wa_template, wa_params)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (gym_id, dedupe_key) DO NOTHING`,
+    [gymId, memberId, kind, title, body, dedupeKey, now(), wa?.[0] ?? null, wa ? JSON.stringify(wa.slice(1)) : null],
   );
 }
 
@@ -172,7 +176,8 @@ export async function createMembership(tx, { gymId, member, plan, startDate, dis
   // Extending a running membership keeps the original start date.
   await tx.q('UPDATE members SET plan_id = $1, start_date = $2, end_date = $3 WHERE id = $4 AND gym_id = $5',
     [plan.id, continuing && member.startDate && start > member.startDate ? member.startDate : start, end, member.id, gymId]);
-  if (total > 0) await notify(tx, gymId, member.id, 'invoice', `Invoice ${number}`, `${plan.name} — amount due ${invoice.total}. Due on ${invoice.dueDate}.`, `inv:${invoice.id}:created`);
+  if (total > 0) await notify(tx, gymId, member.id, 'invoice', `Invoice ${number}`, `${plan.name} — amount due ${invoice.total}. Due on ${invoice.dueDate}.`, `inv:${invoice.id}:created`,
+    ['payment_reminder', '{member}', { money: invoice.total }, plan.name, { date: invoice.dueDate }]);
   return { membership, invoice, invoices };
 }
 
@@ -215,7 +220,8 @@ export async function simpleInvoice(tx, { gymId, member, description, amount, ki
     [gymId, number, member.id, member.name, t, dueDate ?? t, total, total === 0 ? 'paid' : 'unpaid', kind, now()],
   );
   await tx.q('INSERT INTO invoice_items (gym_id, invoice_id, description, amount) VALUES ($1, $2, $3, $4)', [gymId, invoice.id, description, total]);
-  if (total > 0) await notify(tx, gymId, member.id, 'invoice', `Invoice ${number}`, `${description} — amount due ${total}.`, `inv:${invoice.id}:created`);
+  if (total > 0) await notify(tx, gymId, member.id, 'invoice', `Invoice ${number}`, `${description} — amount due ${total}.`, `inv:${invoice.id}:created`,
+    ['payment_reminder', '{member}', { money: total }, description, { date: invoice.dueDate }]);
   return invoice;
 }
 
@@ -249,7 +255,8 @@ export async function recordPayment(tx, { gymId, invoiceId, amount, method, date
   );
   const paid = money(inv.amountPaid + amt);
   await tx.q('UPDATE invoices SET amount_paid = $1, status = $2 WHERE id = $3', [paid, invoiceStatus(inv.total, paid), inv.id]);
-  if (inv.memberId) await notify(tx, gymId, inv.memberId, 'payment', 'Payment received', `We received ${amt} for invoice ${inv.number}. Receipt ${receiptNo}.`, `pay:${payment.id}`);
+  if (inv.memberId) await notify(tx, gymId, inv.memberId, 'payment', 'Payment received', `We received ${amt} for invoice ${inv.number}. Receipt ${receiptNo}.`, `pay:${payment.id}`,
+    ['payment_received', '{member}', { money: amt }, '{gym}', receiptNo]);
   return { payment, duplicate: false };
 }
 
@@ -277,7 +284,7 @@ export async function refundPayment(tx, { gymId, paymentId, amount, reason, crea
 /**
  * Creates due-date and expiry reminders. Each has a dedupe key, so running this
  * every hour (or by hand) never produces a second copy of the same reminder.
- * Reminders are delivered in the member app; WhatsApp/SMS/email need a provider account.
+ * Reminders are delivered in the member app, and copied to email and WhatsApp when those are configured.
  */
 export async function runReminders(db, onlyGymId = null) {
   const t = today();
@@ -292,13 +299,15 @@ export async function runReminders(db, onlyGymId = null) {
       if (!offsets.includes(offset)) continue;
       const due = money(inv.total - inv.amountPaid);
       const when = offset < 0 ? `is due in ${-offset} day${offset === -1 ? '' : 's'}` : offset === 0 ? 'is due today' : `was due ${offset} day${offset === 1 ? '' : 's'} ago`;
-      await notify(db, gym.id, inv.memberId, 'payment_reminder', offset > 0 ? 'Payment overdue' : 'Payment reminder', `${due} for invoice ${inv.number} ${when}.`, `inv:${inv.id}:due:${offset}`);
+      await notify(db, gym.id, inv.memberId, 'payment_reminder', offset > 0 ? 'Payment overdue' : 'Payment reminder', `${due} for invoice ${inv.number} ${when}.`, `inv:${inv.id}:due:${offset}`,
+        [offset > 0 ? 'payment_overdue' : 'payment_reminder', '{member}', { money: due }, `invoice ${inv.number}`, { date: inv.dueDate }]);
     }
     const ending = await db.q('SELECT id, end_date FROM members WHERE gym_id = $1 AND hold IS NULL AND end_date BETWEEN $2 AND $3', [gym.id, t, addDays(t, 7)]);
     for (const m of ending) {
       const left = diffDays(m.endDate, t);
       if (![7, 3, 1, 0].includes(left)) continue;
-      await notify(db, gym.id, m.id, 'expiry_reminder', 'Membership ending', left === 0 ? `Your ${gym.name} membership ends today. Renew to keep your access.` : `Your ${gym.name} membership ends in ${left} day${left === 1 ? '' : 's'}.`, `mem:${m.id}:exp:${m.endDate}:${left}`);
+      await notify(db, gym.id, m.id, 'expiry_reminder', 'Membership ending', left === 0 ? `Your ${gym.name} membership ends today. Renew to keep your access.` : `Your ${gym.name} membership ends in ${left} day${left === 1 ? '' : 's'}.`, `mem:${m.id}:exp:${m.endDate}:${left}`,
+        ['membership_expiring', '{member}', '{gym}', { date: m.endDate }]);
     }
     created += (await db.one('SELECT COUNT(*)::int AS n FROM notifications WHERE gym_id = $1', [gym.id])).n - before;
   }

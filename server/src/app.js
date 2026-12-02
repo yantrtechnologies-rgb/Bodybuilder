@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { hashPassword, verifyPassword, signToken, readToken, randomToken, encrypt, decrypt, safeEqual, permsFor } from './auth.js';
 import { newSecret, verifyCode, otpauthUrl } from './totp.js';
 import { emailConfigured, sendEmail } from './mail.js';
+import { whatsappConfigured, whatsappSender, sendTemplate, toWaNumber, validSignature, handleWebhook, TEMPLATES } from './whatsapp.js';
 import { today, now, addDays } from './dates.js';
 import {
   HttpError, fail, str, num, money, toId, dateOr, toEmail, toPassword, toColor, toImage, slugify,
@@ -253,6 +254,20 @@ export function createApp(db) {
     res.json({ received: true, duplicate: result.duplicate });
   });
 
+  /**
+   * Meta's WhatsApp webhook: delivery receipts and STOP replies. The GET is Meta's one-time ownership check;
+   * every POST must carry Meta's signature over the raw body.
+   */
+  api.get('/webhooks/whatsapp', (req, res) => {
+    const expected = (process.env.WHATSAPP_VERIFY_TOKEN || '').trim();
+    if (!expected || req.query['hub.mode'] !== 'subscribe' || !safeEqual(String(req.query['hub.verify_token'] ?? ''), expected)) fail(403, 'Verification failed');
+    res.type('text/plain').send(String(req.query['hub.challenge'] ?? ''));
+  });
+  api.post('/webhooks/whatsapp', async (req, res) => {
+    if (!validSignature(req.rawBody, req.headers['x-hub-signature-256'])) fail(401, 'Invalid signature');
+    res.json({ received: true, ...(await handleWebhook(db, req.body)) });
+  });
+
   // ================= everything below needs a session =================
   api.use(async (req, res, next) => {
     const header = req.headers.authorization || '';
@@ -416,6 +431,29 @@ export function createApp(db) {
     for (const [k, v] of Object.entries(next)) await db.q('INSERT INTO platform_settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [k, String(v)]);
     await audit(db, req, 'platform.settings_updated');
     res.json(next);
+  });
+
+  // WhatsApp connection: what is configured, and a one-off test message to prove the sender works.
+  platform.get('/whatsapp', async (req, res) => {
+    const counts = await db.q("SELECT status, COUNT(*)::int AS n FROM deliveries WHERE channel = 'whatsapp' GROUP BY status");
+    res.json({
+      configured: whatsappConfigured(), sender: whatsappSender(), templates: Object.keys(TEMPLATES),
+      webhookVerifyTokenSet: Boolean(process.env.WHATSAPP_VERIFY_TOKEN), appSecretSet: Boolean(process.env.WHATSAPP_APP_SECRET),
+      counts: Object.fromEntries(counts.map((c) => [c.status, c.n])),
+    });
+  });
+  platform.post('/whatsapp/test', async (req, res) => {
+    if (!whatsappConfigured()) fail(400, 'WhatsApp is not configured on this server yet.');
+    const to = toWaNumber(req.body?.to) ?? fail(400, 'Enter a mobile number with country code');
+    const template = str(req.body?.template, 60) ?? 'hello_world';
+    const params = Array.isArray(req.body?.params) ? req.body.params.slice(0, 10).map((p) => String(p).slice(0, 200)) : [];
+    try {
+      const sent = await sendTemplate({ to, template, params, lang: str(req.body?.lang, 10) ?? (template === 'hello_world' ? 'en_US' : process.env.WHATSAPP_LANG || 'en') });
+      await audit(db, req, 'platform.whatsapp_test', `${template} to …${to.slice(-4)}`);
+      res.json({ accepted: true, id: sent?.id ?? null });
+    } catch (err) {
+      fail(502, err.message);
+    }
   });
 
   platform.get('/audit', async (req, res) => res.json(await db.q('SELECT a.*, g.name AS gym_name FROM audit_logs a LEFT JOIN gyms g ON g.id = a.gym_id ORDER BY a.id DESC LIMIT 200')));

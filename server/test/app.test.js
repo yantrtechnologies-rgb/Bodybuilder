@@ -13,6 +13,7 @@ const { createApp } = await import('../src/app.js');
 const { seed } = await import('../src/seed.js');
 const { runReminders, runAutoRenewals } = await import('../src/lib.js');
 const { setMailer, deliverPending } = await import('../src/mail.js');
+const { setWhatsAppSender, deliverWhatsApp } = await import('../src/whatsapp.js');
 const { codeAt } = await import('../src/totp.js');
 const { today, addDays } = await import('../src/dates.js');
 
@@ -522,4 +523,71 @@ test('31. the new tables are isolated between gyms too', async () => {
     assert.ok([400, 402, 404].includes(r.status) || (method === 'DELETE' && r.status === 200), `${method} ${path} as gym A -> ${r.status}`);
   }
   assert.equal((await ok('GET', '/expenses', S.d)).length, 2, 'gym D expenses are untouched');
+});
+
+test('32. WhatsApp: consent and plan required, sent once with retries, receipts and STOP only by signed webhook', async () => {
+  assert.deepEqual(await deliverWhatsApp(db), { sent: 0, failed: 0 }, 'not configured: nothing is attempted or faked');
+  const e = await ok('POST', '/public/register', null, { gymName: 'Epsilon Gym', ownerName: 'Esha', email: 'e@epsilon.test', password: 'password-e' });
+  S.e = e.token;
+  const plans = await ok('GET', '/platform/plans', S.admin);
+  const gym = (await ok('GET', '/platform/gyms', S.admin)).find((g) => g.slug === e.gym.slug);
+  await ok('PUT', `/platform/gyms/${gym.id}`, S.admin, { saasPlanId: plans.find((p) => p.code === 'premium').id });
+  const plan = await ok('POST', '/plans', S.e, { name: 'Monthly', durationValue: 1, durationUnit: 'month', price: 1000 });
+  const yes = await ok('POST', '/members', S.e, { name: 'Asha Yes', phone: '98765 43210', whatsappOptIn: true });
+  const no = await ok('POST', '/members', S.e, { name: 'Nikhil No', phone: '9123456780' });
+  await ok('POST', '/members', S.e, { name: 'Bad Number', phone: '12345', whatsappOptIn: true });
+  for (const m of [yes, no]) await ok('POST', `/members/${m.id}/memberships`, S.e, { planId: plan.id, amountPaid: 400, method: 'Cash' });
+
+  const sent = [];
+  let failing = true;
+  setWhatsAppSender(async (m) => { if (failing && m.template === 'payment_received') throw new Error('rate limited'); sent.push(m); return { id: `wamid.${sent.length}` }; });
+  assert.deepEqual(await deliverWhatsApp(db), { sent: 2, failed: 1 });
+  assert.ok(sent.every((m) => m.to === '919876543210'), 'only the member who agreed, in international format');
+  assert.deepEqual(sent.find((m) => m.template === 'welcome_member').params, ['Epsilon Gym', 'Asha Yes', yes.code]);
+  assert.equal(sent.find((m) => m.template === 'payment_reminder').params[1], '₹1,000');
+  failing = false;
+  assert.deepEqual(await deliverWhatsApp(db), { sent: 1, failed: 0 }, 'the failure is retried');
+  const receipt = sent.at(-1);
+  assert.deepEqual(receipt.params.slice(0, 3), ['Asha Yes', '₹400', 'Epsilon Gym']);
+  assert.match(receipt.params[3], /^RCP-/);
+  assert.deepEqual(await deliverWhatsApp(db), { sent: 0, failed: 0 }, 'and nothing is sent twice');
+  const waOf = async (name) => (await ok('GET', '/notifications', S.e)).filter((n) => n.memberName === name).map((n) => n.waStatus);
+  assert.deepEqual(await waOf('Nikhil No'), [null, null, null], 'no consent: no WhatsApp');
+  assert.deepEqual(await waOf('Bad Number'), [null], 'unusable number: nothing queued');
+
+  // Receipts: unsigned or wrongly signed calls are refused; receipts never move a status backwards.
+  const hook = (payload, secret) => { const raw = JSON.stringify(payload); return call('POST', '/webhooks/whatsapp', null, raw, secret ? { 'X-Hub-Signature-256': `sha256=${crypto.createHmac('sha256', secret).update(raw).digest('hex')}` } : {}); };
+  const statuses = (...list) => ({ entry: [{ changes: [{ value: { statuses: list } }] }] });
+  assert.equal((await hook(statuses({ id: 'wamid.1', status: 'read' }), 'anything')).status, 401, 'no app secret set: nothing accepted');
+  process.env.WHATSAPP_APP_SECRET = 'meta-app-secret';
+  assert.equal((await hook(statuses({ id: 'wamid.1', status: 'read' }))).status, 401);
+  assert.equal((await hook(statuses({ id: 'wamid.1', status: 'read' }), 'wrong')).status, 401);
+  assert.equal((await hook(statuses({ id: 'wamid.1', status: 'read' }, { id: 'wamid.1', status: 'delivered' }, { id: 'wamid.2', status: 'failed', errors: [{ title: 'Number not on WhatsApp' }] }), 'meta-app-secret')).body.statuses, 2);
+  const after = await ok('GET', '/notifications', S.e);
+  assert.ok(after.some((n) => n.waStatus === 'read') && after.some((n) => n.waStatus === 'failed' && n.waError === 'Number not on WhatsApp'));
+  assert.deepEqual(await deliverWhatsApp(db), { sent: 0, failed: 0 }, 'a final failure from Meta is not sent again');
+  process.env.WHATSAPP_VERIFY_TOKEN = 'verify-me';
+  assert.equal((await call('GET', '/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=4242', null)).body, 4242);
+  assert.equal((await call('GET', '/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=4242', null)).status, 403);
+
+  // Without the plan feature nothing goes out; a STOP reply withdraws consent for good.
+  const open = (await ok('GET', `/invoices?memberId=${yes.id}`, S.e))[0];
+  await ok('PUT', `/platform/gyms/${gym.id}`, S.admin, { saasPlanId: plans.find((p) => p.code === 'starter').id });
+  await ok('POST', `/invoices/${open.id}/payments`, S.e, { amount: 100, method: 'Cash' });
+  assert.deepEqual(await deliverWhatsApp(db), { sent: 0, failed: 0 });
+  assert.equal((await ok('GET', '/gym', S.e)).whatsappConfigured, false);
+  assert.equal((await hook({ entry: [{ changes: [{ value: { messages: [{ from: '919876543210', text: { body: ' Stop ' } }] } }] }] }, 'meta-app-secret')).body.optOuts, 1);
+  assert.equal((await ok('GET', `/members/${yes.id}`, S.e)).whatsappOptIn, false);
+  await ok('PUT', `/platform/gyms/${gym.id}`, S.admin, { saasPlanId: plans.find((p) => p.code === 'premium').id });
+  assert.deepEqual(await deliverWhatsApp(db), { sent: 0, failed: 0 });
+  // Agreeing again later only covers messages created from then on.
+  await ok('PUT', `/members/${yes.id}`, S.e, { whatsappOptIn: true });
+  assert.deepEqual(await deliverWhatsApp(db), { sent: 0, failed: 0 });
+
+  // Test message: platform admin only.
+  assert.equal((await call('POST', '/platform/whatsapp/test', S.e, { to: '9876543210' })).status, 403);
+  await ok('POST', '/platform/whatsapp/test', S.admin, { to: '9876543210' });
+  assert.deepEqual([sent.at(-1).template, sent.at(-1).to, sent.at(-1).lang], ['hello_world', '919876543210', 'en_US']);
+  setWhatsAppSender(null);
+  delete process.env.WHATSAPP_APP_SECRET; delete process.env.WHATSAPP_VERIFY_TOKEN;
 });

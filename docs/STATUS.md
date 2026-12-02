@@ -12,13 +12,13 @@ Legend: **Done** = built, connected to the backend, covered by automated tests o
 |---|---|---|
 | SaaS administrator portal | Done | Gyms, approve/suspend, plans with limits and 12 feature switches, trial/grace/referral settings, subscription payments, MRR, audit log, owner reset links. |
 | Gym registration and branding | Done | 3-step sign-up, name, logo, colour, public page at `/g/<slug>`, branded member app and invoices. No custom domains or cover photo gallery. |
-| Tenant isolation | Done | Every query filtered by gym; 31 tests include direct cross-gym requests on every module. Database-level row security not yet added. |
+| Tenant isolation | Done | Every query filtered by gym; 32 tests include direct cross-gym requests on every module. Database-level row security not yet added. |
 | Gym-owner referrals | Done | Codes, links, reward days on first payment, no data shared. |
 | Member management | Done | Auto IDs, nine statuses, search, filters, CSV import/export, holds, branch. No signed-agreement storage or tags. |
 | Membership plans | Done | Any duration, category, admission fee, tax, coupons, instalments, price history. No time-of-day restrictions or lifetime plans. |
 | Payment scheduling, invoices, receipts | Done | Invoices, part payments, instalments, refunds, automatic renewal invoices, printable invoices. |
 | Online payments | Needs outside input | Razorpay payment links with signed, idempotent webhook are written and tested with simulated webhooks. **Never run against a real Razorpay account.** No UPI AutoPay. Parked at your request. |
-| Automated reminders | Partial | Hourly, de-duplicated, configurable schedule, in-app delivery. Email written for Resend and tested with a stand-in sender; **to be switched to Amazon SES**. WhatsApp: see `WHATSAPP.md`. SMS and push not started. |
+| Automated reminders | Partial | Hourly, de-duplicated, configurable schedule, in-app delivery. Email written for Resend and tested with a stand-in sender; **to be switched to Amazon SES**. **WhatsApp is written and tested with a stand-in sender** (templates, consent, retries, signed delivery receipts, STOP opt-out, per-plan switch) but **has never sent a real message**: it needs the Meta details in `WHATSAPP.md`. SMS and push not started. |
 | QR attendance | Done | Desk, card scan, entrance QR self check-in, access rules, audited overrides, device API for turnstiles. |
 | Member app | Partial | Installable mobile web app with all member features. Not packaged for the app stores. |
 | Owner dashboards | Done | |
@@ -60,7 +60,7 @@ Support tickets (§24), light mode and Hindi/Odia (§26), and the 20 pre-develop
 ## Before real customer data
 
 - Run the app and its tests against a real PostgreSQL server (it has only run on the embedded engine).
-- Live Razorpay test-mode run; SES email; WhatsApp.
+- Live Razorpay test-mode run; SES email; first real WhatsApp message against Meta's test number.
 - Database row-level security as a second line of defence.
 - Make two-step login mandatory for owners and the platform admin; add backup codes.
 - Automated backups and one rehearsed restore.

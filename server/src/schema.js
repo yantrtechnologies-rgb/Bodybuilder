@@ -351,6 +351,13 @@ ALTER TABLE gyms ADD COLUMN IF NOT EXISTS device_key_hash TEXT;                 
 ALTER TABLE gyms ADD COLUMN IF NOT EXISTS referral_points INTEGER NOT NULL DEFAULT 100;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS referred_by_member INTEGER;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'membership';  -- membership | pt | other
+-- WhatsApp: consent per member, the approved template each notification maps to, and Meta's message id for receipts.
+ALTER TABLE members ADD COLUMN IF NOT EXISTS whatsapp_opt_in BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS whatsapp_opt_in_at TEXT;               -- only messages created after this are sent
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS wa_template TEXT;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS wa_params TEXT;                  -- JSON array
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS provider_id TEXT;                   -- email | whatsapp; status also delivered | read | cancelled
+CREATE INDEX IF NOT EXISTS idx_deliveries_provider ON deliveries (provider_id) WHERE provider_id IS NOT NULL;
 -- Every gym has at least one branch, and every member belongs to one.
 INSERT INTO branches (gym_id, name) SELECT g.id, 'Main branch' FROM gyms g WHERE NOT EXISTS (SELECT 1 FROM branches b WHERE b.gym_id = g.id);
 UPDATE members SET branch_id = (SELECT MIN(b.id) FROM branches b WHERE b.gym_id = members.gym_id) WHERE branch_id IS NULL;

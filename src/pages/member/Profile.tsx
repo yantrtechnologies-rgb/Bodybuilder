@@ -72,6 +72,14 @@ export default function MemberProfile() {
       </section>
 
       <section className="card p-5">
+        <h2 className="font-semibold">WhatsApp messages</h2>
+        <label className="mt-3 flex items-start gap-3 text-sm">
+          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--color-accent)]" checked={m.whatsappOptIn} disabled={busy} onChange={(e) => save({ whatsappOptIn: e.target.checked }, e.target.checked ? 'WhatsApp messages on' : 'WhatsApp messages off')} />
+          <span>Send my payment reminders, receipts and membership notices on WhatsApp{m.phone ? <> to <span className="text-ink">{m.phone}</span></> : null}.<span className="block text-xs text-muted">{m.phone ? 'Everything also stays here in the app. You can also reply STOP to any message.' : 'Add your phone number above first.'}</span></span>
+        </label>
+      </section>
+
+      <section className="card p-5">
         <h2 className="mb-4 font-semibold">Password</h2>
         <PasswordForm />
       </section>

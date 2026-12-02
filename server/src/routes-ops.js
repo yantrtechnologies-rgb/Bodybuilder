@@ -2,6 +2,7 @@ import { can } from './auth.js';
 import { today, now, nowTime } from './dates.js';
 import { fail, str, num, toId, dateOr, toEmail, requirePerm, requireFeature, audit, notify, getMember, scope, MEMBER_SELECT, decorate, runReminders, runAutoRenewals, accessProblem, SEGMENTS } from './lib.js';
 import { deliverPending } from './mail.js';
+import { deliverWhatsApp } from './whatsapp.js';
 import { randomToken } from './auth.js';
 
 export const LEAD_STAGES = ['new', 'attempted', 'contacted', 'visit', 'trial_booked', 'trial_done', 'proposal', 'negotiation', 'converted', 'lost'];
@@ -250,7 +251,7 @@ export default function opsRoutes(api, db) {
       return res.json(await db.q('SELECT id, kind, title, body, read_at, created_at FROM notifications WHERE gym_id = $1 AND member_id = $2 ORDER BY id DESC LIMIT 50', [req.gymId, req.user.memberId]));
     }
     if (!can(req.user.role, 'notifications')) fail(403, 'Your role does not allow this.');
-    res.json(await db.q("SELECT n.*, m.name AS member_name, d.status AS email_status, d.error AS email_error FROM notifications n LEFT JOIN members m ON m.id = n.member_id LEFT JOIN deliveries d ON d.notification_id = n.id AND d.channel = 'email' WHERE n.gym_id = $1 ORDER BY n.id DESC LIMIT 300", [req.gymId]));
+    res.json(await db.q("SELECT n.*, m.name AS member_name, d.status AS email_status, d.error AS email_error, w.status AS wa_status, w.error AS wa_error FROM notifications n LEFT JOIN members m ON m.id = n.member_id LEFT JOIN deliveries d ON d.notification_id = n.id AND d.channel = 'email' LEFT JOIN deliveries w ON w.notification_id = n.id AND w.channel = 'whatsapp' WHERE n.gym_id = $1 ORDER BY n.id DESC LIMIT 300", [req.gymId]));
   });
   api.put('/notifications/read', async (req, res) => {
     if (req.user.role === 'member') await db.q('UPDATE notifications SET read_at = $1 WHERE gym_id = $2 AND member_id = $3 AND read_at IS NULL', [now(), req.gymId, req.user.memberId]);
@@ -259,7 +260,7 @@ export default function opsRoutes(api, db) {
   api.post('/reminders/run', requirePerm('notifications'), async (req, res) => {
     const renewed = await runAutoRenewals(db);
     const created = await runReminders(db, req.gymId);
-    res.json({ created, renewed, email: await deliverPending(db) });
+    res.json({ created, renewed, email: await deliverPending(db), whatsapp: await deliverWhatsApp(db) });
   });
 
   // Send one announcement to every member's app.

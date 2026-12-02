@@ -40,7 +40,7 @@ export default function Marketing() {
           <Field label="Title"><input className="input" required maxLength={80} value={c.title} onChange={(e) => setC({ ...c, title: e.target.value })} placeholder="e.g. Come back — 20% off this week" /></Field>
           <Field label="Message" hint="Mention a coupon code from the Coupons tab to track the offer"><textarea className="input" rows={4} required maxLength={600} value={c.body} onChange={(e) => setC({ ...c, body: e.target.value })} /></Field>
           <Button type="submit">Send</Button>
-          <p className="text-xs text-muted">Delivered in the member app{gym.data?.emailConfigured ? ' and by email' : ''}. WhatsApp delivery is not connected yet. Members without an app login only see it once they activate their account.</p>
+          <p className="text-xs text-muted">Delivered in the member app{gym.data?.emailConfigured ? ' and by email' : ''}. Announcements are not sent on WhatsApp — promotional messages there need separately approved templates. Members without an app login only see it once they activate their account.</p>
         </form>
       )}
 

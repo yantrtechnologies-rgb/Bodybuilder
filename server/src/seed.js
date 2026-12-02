@@ -14,18 +14,19 @@ export const FEATURES = [
   { key: 'shop', label: 'Shop and inventory' },
   { key: 'equipment', label: 'Equipment maintenance' },
   { key: 'multi_branch', label: 'Multiple branches' },
+  { key: 'whatsapp', label: 'WhatsApp reminders and receipts' },
 ];
-const PRO = ['leads', 'online_payments', 'coaching', 'reports', 'bulk_import', 'classes', 'pt', 'finance', 'marketing'];
+const PRO = ['leads', 'online_payments', 'coaching', 'reports', 'bulk_import', 'classes', 'pt', 'finance', 'marketing', 'whatsapp'];
 
-/** Brings plans created by an earlier version up to date with features added since. Runs once. */
+/** Brings plans created by an earlier version up to date with features added since. Runs once per version. */
 export async function upgrade(db) {
-  if (await db.one("SELECT 1 AS x FROM platform_settings WHERE key = 'featuresV2'")) return;
+  if (await db.one("SELECT 1 AS x FROM platform_settings WHERE key = 'featuresV3'")) return;
   const all = FEATURES.map((f) => f.key);
   for (const p of await db.q('SELECT id, code, features FROM saas_plans')) {
     const want = p.code === 'premium' ? all : p.code === 'professional' ? PRO : null;
     if (want) await db.q('UPDATE saas_plans SET features = $1 WHERE id = $2', [JSON.stringify([...new Set([...(p.features ?? []), ...want])]), p.id]);
   }
-  await db.q("INSERT INTO platform_settings (key, value) VALUES ('featuresV2', 'done') ON CONFLICT (key) DO NOTHING");
+  await db.q("INSERT INTO platform_settings (key, value) VALUES ('featuresV3', 'done') ON CONFLICT (key) DO NOTHING");
 }
 
 /**
@@ -55,7 +56,7 @@ export async function seed(db) {
     ].entries()) {
       saas[code] = (await tx.one('INSERT INTO saas_plans (code, name, price_monthly, price_yearly, max_members, max_staff, features, sort) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id', [code, name, monthly, yearly, members, staff, JSON.stringify(features), i])).id;
     }
-    await tx.q("INSERT INTO platform_settings (key, value) VALUES ('featuresV2', 'done') ON CONFLICT (key) DO NOTHING");
+    await tx.q("INSERT INTO platform_settings (key, value) VALUES ('featuresV3', 'done') ON CONFLICT (key) DO NOTHING");
     if (!withDemo) return;
 
     // Small deterministic generator so every fresh install gets the same sample data.
