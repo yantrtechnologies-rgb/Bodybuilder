@@ -10,7 +10,7 @@ import { GOALS } from '../../components/MemberForm';
 import PasswordForm from '../../components/PasswordForm';
 
 export default function MemberProfile() {
-  const { user, logout } = useAuth();
+  const { user, logout, has } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const { data: m, error, reload } = useApi<Member>(`/members/${user!.memberId}`);
@@ -76,7 +76,28 @@ export default function MemberProfile() {
         <PasswordForm />
       </section>
 
+      {has('equipment') && <FaultReport />}
+
       <Button variant="danger" className="w-full" onClick={() => { logout(); navigate('/login'); }}><LogOut size={16} /> Sign out</Button>
     </div>
+  );
+}
+
+function FaultReport() {
+  const toast = useToast();
+  const { data } = useApi<{ id: number; name: string }[]>('/equipment');
+  const [id, setId] = useState('');
+  const [note, setNote] = useState('');
+  if (!data?.length) return null;
+  return (
+    <section className="card p-5">
+      <h2 className="font-semibold">Something broken?</h2>
+      <p className="mb-4 text-xs text-muted">Tell the gym about faulty equipment so it gets fixed.</p>
+      <form className="grid gap-3 sm:grid-cols-[12rem_1fr_auto]" onSubmit={async (e) => { e.preventDefault(); try { await api.post(`/equipment/${id}/logs`, { note }); toast('Thanks — the gym has been told'); setId(''); setNote(''); } catch (err) { toast((err as Error).message, 'bad'); } }}>
+        <select className="input" required value={id} onChange={(e) => setId(e.target.value)} aria-label="Equipment"><option value="">Which one?</option>{data.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+        <input className="input" required maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What's wrong with it?" aria-label="Problem" />
+        <Button type="submit" variant="outline">Report</Button>
+      </form>
+    </section>
   );
 }

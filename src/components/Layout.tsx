@@ -1,32 +1,42 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import ClockButton from './ClockButton';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity, BellRing, Building2, CalendarCheck, ChartColumn, Dumbbell, Ellipsis, Filter, House, LayoutDashboard, LogOut,
-  NotebookPen, Scale, Search, Settings, User, Users, Wallet,
+  Activity, BellRing, Building2, CalendarCheck, CalendarDays, ChartColumn, ChartPie, Dumbbell, Ellipsis, Filter, HeartPulse, House, LayoutDashboard, LogOut,
+  Megaphone, NotebookPen, ReceiptText, Scale, Search, Settings, ShoppingBag, User, Users, Wallet, Wrench,
 } from 'lucide-react';
 import { useApi, useAuth, useMeta } from '../lib/ctx';
 import type { Member } from '../lib/types';
 import { ROLE_LABEL, cx, memberStatus } from '../lib/utils';
 import { Avatar, Badge, Modal } from './ui';
 
-interface NavItem { to: string; label: string; icon: typeof House; perm?: string; feature?: string; notRole?: string }
+interface NavItem { to: string; label: string; icon: typeof House; perm?: string; feature?: string; notRole?: string; group?: string }
 const STAFF_NAV: NavItem[] = [
-  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, notRole: 'trainer' },
-  { to: '/members', label: 'Members', icon: Users, perm: 'members.read' },
-  { to: '/attendance', label: 'Attendance', icon: CalendarCheck, perm: 'attendance' },
-  { to: '/billing', label: 'Billing', icon: Wallet, perm: 'billing.read' },
-  { to: '/leads', label: 'Leads', icon: Filter, perm: 'leads', feature: 'leads' },
-  { to: '/workouts', label: 'Workouts', icon: Dumbbell, perm: 'coaching', feature: 'coaching' },
-  { to: '/logs', label: 'Daily logs', icon: NotebookPen, perm: 'coaching', feature: 'coaching' },
-  { to: '/weight', label: 'Weight', icon: Scale, perm: 'coaching', feature: 'coaching' },
-  { to: '/reports', label: 'Reports', icon: ChartColumn, perm: 'reports', feature: 'reports' },
-  { to: '/reminders', label: 'Reminders', icon: BellRing, perm: 'notifications' },
-  { to: '/settings', label: 'Settings', icon: Settings },
+  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, notRole: 'trainer', group: 'Front desk' },
+  { to: '/members', label: 'Members', icon: Users, perm: 'members.read', group: 'Front desk' },
+  { to: '/attendance', label: 'Attendance', icon: CalendarCheck, perm: 'attendance', group: 'Front desk' },
+  { to: '/billing', label: 'Billing', icon: Wallet, perm: 'billing.read', group: 'Front desk' },
+  { to: '/leads', label: 'Leads', icon: Filter, perm: 'leads', feature: 'leads', group: 'Front desk' },
+  { to: '/classes', label: 'Classes', icon: CalendarDays, perm: 'classes', feature: 'classes', group: 'Front desk' },
+  { to: '/shop', label: 'Shop', icon: ShoppingBag, perm: 'shop', feature: 'shop', group: 'Front desk' },
+  { to: '/training', label: 'Training', icon: HeartPulse, perm: 'coaching', feature: 'coaching', group: 'Coaching' },
+  { to: '/workouts', label: 'Workouts', icon: Dumbbell, perm: 'coaching', feature: 'coaching', group: 'Coaching' },
+  { to: '/logs', label: 'Daily logs', icon: NotebookPen, perm: 'coaching', feature: 'coaching', group: 'Coaching' },
+  { to: '/weight', label: 'Weight', icon: Scale, perm: 'coaching', feature: 'coaching', group: 'Coaching' },
+  { to: '/analytics', label: 'Analytics', icon: ChartPie, perm: 'analytics', feature: 'reports', group: 'Business' },
+  { to: '/finance', label: 'Finance', icon: ReceiptText, perm: 'finance', feature: 'finance', group: 'Business' },
+  { to: '/marketing', label: 'Marketing', icon: Megaphone, perm: 'marketing', feature: 'marketing', group: 'Business' },
+  { to: '/equipment', label: 'Equipment', icon: Wrench, perm: 'equipment', feature: 'equipment', group: 'Business' },
+  { to: '/reports', label: 'Reports', icon: ChartColumn, perm: 'reports', feature: 'reports', group: 'Business' },
+  { to: '/reminders', label: 'Reminders', icon: BellRing, perm: 'notifications', group: 'Business' },
+  { to: '/settings', label: 'Settings', icon: Settings, group: 'Account' },
 ];
 const MEMBER_NAV: NavItem[] = [
   { to: '/me', label: 'Home', icon: House },
+  { to: '/me/classes', label: 'Classes', icon: CalendarDays, feature: 'classes' },
   { to: '/me/payments', label: 'Payments', icon: Wallet },
   { to: '/me/activity', label: 'Activity', icon: Activity },
+  { to: '/me/training', label: 'Training', icon: HeartPulse, feature: 'coaching' },
   { to: '/me/workouts', label: 'Workouts', icon: Dumbbell, feature: 'coaching' },
   { to: '/me/weight', label: 'Weight', icon: Scale, feature: 'coaching' },
   { to: '/me/profile', label: 'Profile', icon: User },
@@ -83,12 +93,14 @@ export default function Layout({ children }: { children: ReactNode }) {
           </button>
         )}
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3">
-          {nav.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.to === '/me'} className={({ isActive }) => cx('flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors', isActive ? 'bg-accent/12 text-accent' : 'text-muted hover:bg-white/5 hover:text-ink')}>
+          {nav.map((item, i) => (
+            <Fragment key={item.to}>{item.group && item.group !== nav[i - 1]?.group && <p className="eyebrow px-3 pb-1 pt-3 first:pt-0">{item.group}</p>}
+            <NavLink to={item.to} end={item.to === '/me'} className={({ isActive }) => cx('flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-colors', isActive ? 'bg-accent/12 text-accent' : 'text-muted hover:bg-white/5 hover:text-ink')}>
               <item.icon size={18} /> {item.label}
-            </NavLink>
+            </NavLink></Fragment>
           ))}
         </nav>
+        {staff && role !== 'owner' && <ClockButton className="mx-3 mb-3" />}
         <div className="flex items-center gap-3 border-t border-line p-4">
           <Avatar name={user!.name} size={36} />
           <div className="min-w-0 flex-1">
@@ -139,6 +151,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           ))}
           <button onClick={signOut} className="flex flex-col items-center gap-2 rounded-2xl border border-line px-2 py-4 text-xs font-medium text-bad"><LogOut size={22} /> Sign out</button>
         </div>
+        {staff && role !== 'owner' && <ClockButton className="mt-4 w-full justify-center" />}
         <p className="mt-4 text-center text-xs text-muted">{user!.email} · {ROLE_LABEL[role]}</p>
       </Modal>
 

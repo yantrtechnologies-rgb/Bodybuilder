@@ -106,7 +106,7 @@ export function Stat({ label, value, hint, icon: Icon, tone = 'accent' }: { labe
         <p className="text-xs font-medium text-muted">{label}</p>
         {Icon && <span className={cx('rounded-lg p-1.5', TONES[tone])}><Icon size={16} /></span>}
       </div>
-      <p className="display mt-2 text-2xl tabular-nums sm:text-3xl">{value}</p>
+      <p className="display mt-2 whitespace-nowrap text-2xl tabular-nums sm:text-3xl">{value}</p>
       {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
     </div>
   );

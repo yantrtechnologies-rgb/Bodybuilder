@@ -246,6 +246,7 @@ function MemberPanel({ id, onClose, onChanged, onEdit, listVersion }: { id: numb
               {m.email && <a href={`mailto:${m.email}`} className="flex items-center gap-3 break-all hover:text-accent"><Mail size={15} className="shrink-0 text-muted" />{m.email}</a>}
               <Row label="Joined" value={fmtDate(m.joinedAt)} />
               {m.trainerName && <Row label="Trainer" value={m.trainerName} />}
+              {m.branchName && <Row label="Branch" value={m.branchName} />}
               {m.dob && <Row label="Date of birth" value={fmtDate(m.dob)} />}
               {m.gender && <Row label="Gender" value={m.gender} />}
               {m.height && <Row label="Height" value={`${m.height} cm`} />}

@@ -4,6 +4,7 @@ import { api } from '../../lib/api';
 import { useApi, useToast } from '../../lib/ctx';
 import type { GymSettings, Notice } from '../../lib/types';
 import { fmtDateTime } from '../../lib/utils';
+import { AUDIENCES } from './Marketing';
 import { Badge, Button, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Segmented } from '../../components/ui';
 
 const KINDS: Record<string, [string, 'warn' | 'bad' | 'ok' | 'info' | 'accent' | 'muted']> = {
@@ -17,7 +18,7 @@ export default function Reminders() {
   const gym = useApi<GymSettings>('/gym');
   const [filter, setFilter] = useState('all');
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ title: '', body: '' });
+  const [f, setF] = useState({ title: '', body: '', segment: 'all' });
   const [busy, setBusy] = useState(false);
 
   const runNow = async () => {
@@ -26,7 +27,7 @@ export default function Reminders() {
   };
   const announce = async (e: React.FormEvent) => {
     e.preventDefault();
-    try { const r = await api.post<{ sent: number }>('/announcements', f); toast(`Announcement sent to ${r.sent} members`); setOpen(false); setF({ title: '', body: '' }); reload(); } catch (err) { toast((err as Error).message, 'bad'); }
+    try { const r = await api.post<{ sent: number }>('/announcements', f); toast(`Announcement sent to ${r.sent} members`); setOpen(false); setF({ title: '', body: '', segment: 'all' }); reload(); } catch (err) { toast((err as Error).message, 'bad'); }
   };
 
   const rows = (data ?? []).filter((n) => filter === 'all' || (filter === 'reminders' ? n.kind.endsWith('_reminder') : n.kind === filter));
@@ -64,8 +65,9 @@ export default function Reminders() {
         </ul>
       )}
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Send an announcement" footer={<><Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" form="announce-form">Send to all members</Button></>}>
+      <Modal open={open} onClose={() => setOpen(false)} title="Send an announcement" footer={<><Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" form="announce-form">Send</Button></>}>
         <form id="announce-form" onSubmit={announce} className="space-y-4">
+          <Field label="Send to"><select className="input" value={f.segment} onChange={(e) => setF({ ...f, segment: e.target.value })}>{AUDIENCES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
           <Field label="Title"><input className="input" required maxLength={80} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="e.g. Closed on Sunday for maintenance" /></Field>
           <Field label="Message" hint="Shown on every member's home screen"><textarea className="input" rows={4} required maxLength={600} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} /></Field>
         </form>

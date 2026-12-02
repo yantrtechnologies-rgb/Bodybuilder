@@ -1,6 +1,6 @@
 import { can } from './auth.js';
 import { today, now, nowTime } from './dates.js';
-import { fail, str, num, toId, dateOr, toEmail, requirePerm, requireFeature, audit, notify, getMember, scope, MEMBER_SELECT, decorate, runReminders, runAutoRenewals } from './lib.js';
+import { fail, str, num, toId, dateOr, toEmail, requirePerm, requireFeature, audit, notify, getMember, scope, MEMBER_SELECT, decorate, runReminders, runAutoRenewals, accessProblem, SEGMENTS } from './lib.js';
 import { deliverPending } from './mail.js';
 import { randomToken } from './auth.js';
 
@@ -9,17 +9,6 @@ export const LEAD_STAGES = ['new', 'attempted', 'contacted', 'visit', 'trial_boo
 export default function opsRoutes(api, db) {
   // ================= attendance & access control =================
   const ATT = 'SELECT a.*, m.name AS member_name, m.code AS member_code FROM attendance a JOIN members m ON m.id = a.member_id';
-
-  /** The access rules, in one place. Returns a reason when entry should be refused. */
-  const accessProblem = (gym, m) => {
-    if (m.status === 'frozen') return 'This membership is frozen.';
-    if (m.status === 'suspended') return 'This membership is suspended.';
-    if (m.status === 'cancelled') return 'This membership was cancelled.';
-    if (m.status === 'prospect') return 'No membership has been started yet.';
-    if (m.status === 'expired') return `The membership expired on ${m.endDate}.`;
-    if (m.status === 'overdue' && gym.blockOverdueCheckin) return `A payment of ${m.balance} is overdue.`;
-    return null;
-  };
 
   async function checkIn(req, m, { date, method, override }) {
     const t = today();
@@ -30,7 +19,7 @@ export default function opsRoutes(api, db) {
       await audit(db, req, 'attendance.override', `${m.name}: ${problem}`);
       method = 'override';
     }
-    await db.q('INSERT INTO attendance (gym_id, member_id, date, check_in, method) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (member_id, date) DO NOTHING', [req.gymId, m.id, date, date === t ? nowTime() : null, method]);
+    await db.q('INSERT INTO attendance (gym_id, member_id, date, check_in, method, branch_id) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (member_id, date) DO NOTHING', [req.gymId, m.id, date, date === t ? nowTime() : null, method, req.user.branchId ?? m.branchId ?? null]);
     return db.one(`${ATT} WHERE a.member_id = $1 AND a.date = $2 AND a.gym_id = $3`, [m.id, date, req.gymId]);
   }
 
@@ -115,6 +104,10 @@ export default function opsRoutes(api, db) {
       const row = await tx.one('INSERT INTO leads (gym_id, name, phone, email, source, interest, stage, assigned_to, follow_up, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) RETURNING id',
         [req.gymId, l.name, l.phone, l.email, l.source ?? 'Walk-in', l.interest, l.stage, l.assignedTo, l.followUp, now()]);
       await activity(tx, req, row.id, 'created', str(req.body?.note, 500) ?? 'Lead added');
+      // "Referred by" takes a member ID; the referrer earns points when the lead becomes a member.
+      const ref = str(req.body?.referredBy, 30) && (await tx.one('SELECT id FROM members WHERE gym_id = $1 AND UPPER(code) = UPPER($2)', [req.gymId, str(req.body.referredBy, 30)]));
+      if (str(req.body?.referredBy, 30) && !ref) fail(400, 'No member has that member ID');
+      if (ref) await tx.q('UPDATE leads SET referred_by_member = $1 WHERE id = $2', [ref.id, row.id]);
       return row.id;
     });
     res.status(201).json(await getLead(req, id));
@@ -156,6 +149,10 @@ export default function opsRoutes(api, db) {
         [req.gymId, `${req.gym.memberPrefix}-${String(seq).padStart(4, '0')}`, randomToken(12), lead.name, lead.email, lead.phone, lead.interest, today()]);
       await tx.q("UPDATE leads SET stage = 'converted', member_id = $1, updated_at = $2 WHERE id = $3 AND gym_id = $4", [m.id, now(), lead.id, req.gymId]);
       await activity(tx, req, lead.id, 'stage', `${lead.stage} → converted`);
+      if (lead.referredByMember && req.gym.referralPoints > 0) {
+        await tx.q('INSERT INTO points (gym_id, member_id, points, reason, at) VALUES ($1, $2, $3, $4, $5)', [req.gymId, lead.referredByMember, req.gym.referralPoints, `Referred ${lead.name}`, now()]);
+        await notify(tx, req.gymId, lead.referredByMember, 'reward', 'Referral reward', `${lead.name} joined on your recommendation. You earned ${req.gym.referralPoints} points.`, `ref:${lead.id}`);
+      }
       return m.id;
     });
     await audit(db, req, 'lead.converted', lead.name);
@@ -270,9 +267,10 @@ export default function opsRoutes(api, db) {
     const title = str(req.body?.title, 80) ?? fail(400, 'Add a title');
     const body = str(req.body?.body, 600) ?? fail(400, 'Write the announcement');
     const key = `ann:${Date.now()}`;
-    const members = await db.q("SELECT id FROM members WHERE gym_id = $1 AND hold IS DISTINCT FROM 'cancelled'", [req.gymId]);
+    const segment = Object.hasOwn(SEGMENTS, req.body?.segment) ? req.body.segment : 'all';
+    const members = (await db.q(`${MEMBER_SELECT} WHERE m.gym_id = $1`, [req.gymId])).map(decorate).filter(SEGMENTS[segment]);
     for (const m of members) await notify(db, req.gymId, m.id, 'announcement', title, body, `${key}:${m.id}`);
-    await audit(db, req, 'announcement.sent', `${title} → ${members.length} members`);
+    await audit(db, req, 'announcement.sent', `${title} → ${members.length} members (${segment})`);
     res.status(201).json({ sent: members.length });
   });
 

@@ -9,10 +9,12 @@ import { emailConfigured, sendEmail } from './mail.js';
 import { today, now, addDays } from './dates.js';
 import {
   HttpError, fail, str, num, money, toId, dateOr, toEmail, toPassword, toColor, toImage, slugify,
-  requireRole, audit, platformSettings, subscriptionState, extendFrom, recordPayment,
+  requireRole, audit, platformSettings, subscriptionState, extendFrom, recordPayment, MEMBER_SELECT, decorate, accessProblem,
 } from './lib.js';
+import { nowTime } from './dates.js';
 import gymRoutes from './routes-gym.js';
 import opsRoutes from './routes-ops.js';
+import moreRoutes from './routes-more.js';
 
 const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, gymId: u.gymId, memberId: u.memberId, mfa: Boolean(u.totpEnabled) });
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -25,6 +27,7 @@ export async function createResetToken(db, userId, hours, createdBy) {
   return token;
 }
 const branding = (g) => g && ({ id: g.id, name: g.name, slug: g.slug, logo: g.logo, primaryColor: g.primaryColor, currency: g.currency, tagline: g.tagline });
+const publicUserExtra = (u) => ({ branchId: u.branchId ?? null });
 
 export function createApp(db) {
   const app = express();
@@ -51,23 +54,21 @@ export function createApp(db) {
   const api = express.Router();
   app.use('/api', api);
 
-  // Simple in-memory rate limiter (per process). Use a shared store if you run several instances.
-  const hits = new Map();
-  const throttle = (key, max = 10, windowMs = 15 * 60_000) => {
+  // Rate limiter backed by the database, so it holds across several app instances.
+  const throttle = async (key, max = 10, windowMs = 15 * 60_000) => {
     const t = Date.now();
-    const recent = (hits.get(key) || []).filter((x) => t - x < windowMs);
-    if (recent.length >= max) fail(429, 'Too many attempts. Please try again in a few minutes.');
-    recent.push(t);
-    hits.set(key, recent);
+    if ((await db.one('SELECT COUNT(*)::int AS n FROM rate_limits WHERE key = $1 AND at > $2', [key, t - windowMs])).n >= max) fail(429, 'Too many attempts. Please try again in a few minutes.');
+    await db.q('INSERT INTO rate_limits (key, at) VALUES ($1, $2)', [key, t]);
   };
 
   const loadSession = async (user) => {
     const gym = user.gymId ? await db.one('SELECT g.*, sp.features, sp.name AS saas_plan_name FROM gyms g LEFT JOIN saas_plans sp ON sp.id = g.saas_plan_id WHERE g.id = $1', [user.gymId]) : null;
-    return { user: publicUser(user), gym: branding(gym), perms: permsFor(user.role), features: gym?.features ?? [] };
+    return { user: { ...publicUser(user), ...publicUserExtra(user) }, gym: branding(gym), perms: permsFor(user.role), features: gym?.features ?? [] };
   };
 
   // ================= public =================
-  api.get('/health', (req, res) => res.json({ status: 'ok', time: now() }));
+  // Load balancers call this; it only answers ok when the database is reachable too.
+  api.get('/health', async (req, res) => { await db.one('SELECT 1 AS ok'); res.json({ status: 'ok', time: now() }); });
 
   api.get('/meta', async (req, res) => {
     const s = await platformSettings(db);
@@ -77,7 +78,7 @@ export function createApp(db) {
   api.post('/auth/login', async (req, res) => {
     const email = toEmail(req.body?.email) ?? fail(400, 'Email is required');
     const key = `${req.ip}|${email}`;
-    throttle(key);
+    await throttle(key);
     const user = await db.one('SELECT * FROM users WHERE email = $1', [email]);
     if (!user || !user.active || !verifyPassword(String(req.body?.password ?? ''), user.salt, user.passwordHash)) fail(401, 'Incorrect email or password');
     // Second step for accounts that turned on two-step login.
@@ -85,14 +86,14 @@ export function createApp(db) {
       if (!req.body?.code) return res.status(401).json({ error: 'Enter the 6-digit code from your authenticator app.', mfaRequired: true });
       if (!verifyCode(decrypt(user.totpSecret), req.body.code)) return res.status(401).json({ error: 'That code is not correct. Try the current code.', mfaRequired: true });
     }
-    hits.delete(key);
+    await db.q('DELETE FROM rate_limits WHERE key = $1', [key]);
     res.json({ token: signToken(user), ...(await loadSession(user)) });
   });
 
   // Forgotten password. The answer is the same whether or not the email exists.
   api.post('/auth/forgot', async (req, res) => {
     const email = toEmail(req.body?.email) ?? fail(400, 'Email is required');
-    throttle(`${req.ip}|forgot`, 5, 60 * 60_000);
+    await throttle(`${req.ip}|forgot`, 5, 60 * 60_000);
     const user = await db.one('SELECT u.*, g.name AS gym_name FROM users u LEFT JOIN gyms g ON g.id = u.gym_id WHERE u.email = $1 AND u.active', [email]);
     if (user) {
       const token = await createResetToken(db, user.id, 1, 'self-service');
@@ -106,7 +107,7 @@ export function createApp(db) {
   });
 
   api.post('/auth/reset', async (req, res) => {
-    throttle(`${req.ip}|reset`, 10);
+    await throttle(`${req.ip}|reset`, 10);
     const password = toPassword(req.body?.password);
     const row = await db.one('SELECT * FROM password_resets WHERE token_hash = $1', [sha256(String(req.body?.token ?? ''))]);
     if (!row || row.usedAt || row.expiresAt < now()) fail(400, 'This reset link is no longer valid. Ask for a new one.');
@@ -122,7 +123,7 @@ export function createApp(db) {
   api.post('/auth/activate', async (req, res) => {
     const email = toEmail(req.body?.email) ?? fail(400, 'Email is required');
     const password = toPassword(req.body?.password);
-    throttle(`${req.ip}|activate`);
+    await throttle(`${req.ip}|activate`);
     if (await db.one('SELECT id FROM users WHERE email = $1', [email])) fail(409, 'This account is already active. Sign in instead.');
     const member = await db.one('SELECT id, name, gym_id FROM members WHERE email = $1 ORDER BY id LIMIT 1', [email]);
     if (!member) fail(403, 'This email is not on a membership yet. Ask your gym to add it to your profile.');
@@ -134,7 +135,7 @@ export function createApp(db) {
 
   // Self-service gym onboarding: creates an isolated tenant and its owner account.
   api.post('/public/register', async (req, res) => {
-    throttle(`${req.ip}|register`, 5, 60 * 60_000);
+    await throttle(`${req.ip}|register`, 5, 60 * 60_000);
     const b = req.body ?? {};
     const name = str(b.gymName, 60) ?? fail(400, 'Gym name is required');
     const ownerName = str(b.ownerName, 80) ?? fail(400, 'Your name is required');
@@ -158,6 +159,7 @@ export function createApp(db) {
           settings.requireApproval ? 'pending' : 'active', trialPlan?.id ?? null, addDays(today(), settings.trialDays),
           crypto.randomBytes(4).toString('hex').toUpperCase(), referrer?.id ?? null, randomToken(12), now()],
       );
+      await tx.q('INSERT INTO branches (gym_id, name, address, phone) VALUES ($1, $2, $3, $4)', [gym.id, 'Main branch', gym.address, gym.phone]);
       const { hash, salt } = hashPassword(password);
       const user = await tx.one("INSERT INTO users (name, email, phone, password_hash, salt, role, gym_id, created_at) VALUES ($1, $2, $3, $4, $5, 'owner', $6, $7) RETURNING *",
         [ownerName, email, str(b.phone, 30), hash, salt, gym.id, now()]);
@@ -166,6 +168,33 @@ export function createApp(db) {
       return user;
     });
     res.status(201).json({ token: signToken(result), ...(await loadSession(result)) });
+  });
+
+  // Gym directory: only gyms whose owner chose to be listed appear here.
+  api.get('/public/gyms', async (req, res) => {
+    const q = `%${String(req.query.q ?? '').trim().toLowerCase().slice(0, 40)}%`;
+    res.json(await db.q(
+      `SELECT g.name, g.slug, g.city, g.tagline, g.logo, g.primary_color, g.currency,
+         (SELECT MIN(p.price) FROM plans p WHERE p.gym_id = g.id AND p.active AND p.price > 0) AS from_price
+       FROM gyms g WHERE g.listed AND g.status = 'active' AND (LOWER(g.name) LIKE $1 OR LOWER(COALESCE(g.city, '')) LIKE $1) ORDER BY g.name LIMIT 100`, [q]));
+  });
+
+  /**
+   * For turnstiles, door controllers and card readers: send the scanned card with the gym's device key,
+   * get back allow / deny. An allowed scan is recorded as that day's attendance.
+   */
+  api.post('/access/check', async (req, res) => {
+    const key = String(req.headers['x-device-key'] ?? '');
+    const gym = key && (await db.one("SELECT * FROM gyms WHERE device_key_hash = $1 AND status = 'active'", [crypto.createHash('sha256').update(key).digest('hex')]));
+    if (!gym) fail(401, 'Unknown device key');
+    const code = str(req.body?.code, 60) ?? fail(400, 'code is required');
+    const row = await db.one(`${MEMBER_SELECT} WHERE m.gym_id = $1 AND (m.qr_token = $2 OR UPPER(m.code) = UPPER($2))`, [gym.id, code]);
+    if (!row) return res.json({ allow: false, reason: 'Card not recognised' });
+    const m = decorate(row);
+    const problem = accessProblem(gym, m);
+    if (problem) return res.json({ allow: false, name: m.name, reason: problem });
+    await db.q("INSERT INTO attendance (gym_id, member_id, date, check_in, method, branch_id) VALUES ($1, $2, $3, $4, 'device', $5) ON CONFLICT (member_id, date) DO NOTHING", [gym.id, m.id, today(), nowTime(), m.branchId]);
+    res.json({ allow: true, name: m.name, memberId: m.code });
   });
 
   // A gym's public page: branding, plans and an enquiry form. Nothing private is exposed here.
@@ -179,7 +208,7 @@ export function createApp(db) {
   });
 
   api.post('/public/gyms/:slug/enquiry', async (req, res) => {
-    throttle(`${req.ip}|enquiry`, 5, 60 * 60_000);
+    await throttle(`${req.ip}|enquiry`, 5, 60 * 60_000);
     const g = await db.one("SELECT id FROM gyms WHERE slug = $1 AND status = 'active'", [String(req.params.slug)]);
     if (!g) fail(404, 'Gym not found');
     const name = str(req.body?.name, 80) ?? fail(400, 'Your name is required');
@@ -187,6 +216,9 @@ export function createApp(db) {
     const lead = await db.one("INSERT INTO leads (gym_id, name, phone, email, source, interest, stage, created_at, updated_at) VALUES ($1, $2, $3, $4, 'Website', $5, 'new', $6, $6) RETURNING id",
       [g.id, name, phone, toEmail(req.body?.email), str(req.body?.interest, 200), now()]);
     await db.q("INSERT INTO lead_activities (gym_id, lead_id, kind, note, by_name, at) VALUES ($1, $2, 'created', 'Enquiry from the public page', 'Website', $3)", [g.id, lead.id, now()]);
+    // A friend's member ID on the form credits that member when this enquiry becomes a membership.
+    const ref = str(req.body?.referredBy, 30) && (await db.one('SELECT id FROM members WHERE gym_id = $1 AND UPPER(code) = UPPER($2)', [g.id, str(req.body.referredBy, 30)]));
+    if (ref) await db.q("UPDATE leads SET referred_by_member = $1, source = 'Referral' WHERE id = $2", [ref.id, lead.id]);
     res.status(201).json({ success: true });
   });
 
@@ -392,6 +424,7 @@ export function createApp(db) {
   api.use((req, res, next) => (req.gymId ? next() : next(new HttpError(403, 'This account is not linked to a gym.'))));
   gymRoutes(api, db);
   opsRoutes(api, db);
+  moreRoutes(api, db);
 
   api.use((req, res) => res.status(404).json({ error: 'Not found' }));
 

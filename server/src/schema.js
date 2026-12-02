@@ -332,6 +332,204 @@ CREATE TABLE IF NOT EXISTS deliveries (
   UNIQUE (notification_id, channel)
 );
 
+-- ================= Phase 2 and 3 =================
+CREATE TABLE IF NOT EXISTS branches (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  address TEXT,
+  phone TEXT,
+  active BOOLEAN NOT NULL DEFAULT TRUE
+);
+ALTER TABLE members ADD COLUMN IF NOT EXISTS branch_id INTEGER;
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS branch_id INTEGER;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS branch_id INTEGER;       -- staff limited to one branch; NULL = all branches
+ALTER TABLE users ADD COLUMN IF NOT EXISTS salary DOUBLE PRECISION;  -- monthly, for the payroll summary
+ALTER TABLE users ADD COLUMN IF NOT EXISTS shift TEXT;
+ALTER TABLE gyms ADD COLUMN IF NOT EXISTS listed BOOLEAN NOT NULL DEFAULT FALSE;   -- shown in the public gym directory
+ALTER TABLE gyms ADD COLUMN IF NOT EXISTS device_key_hash TEXT;                      -- for turnstiles / door controllers
+ALTER TABLE gyms ADD COLUMN IF NOT EXISTS referral_points INTEGER NOT NULL DEFAULT 100;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS referred_by_member INTEGER;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'membership';  -- membership | pt | other
+-- Every gym has at least one branch, and every member belongs to one.
+INSERT INTO branches (gym_id, name) SELECT g.id, 'Main branch' FROM gyms g WHERE NOT EXISTS (SELECT 1 FROM branches b WHERE b.gym_id = g.id);
+UPDATE members SET branch_id = (SELECT MIN(b.id) FROM branches b WHERE b.gym_id = members.gym_id) WHERE branch_id IS NULL;
+
+CREATE TABLE IF NOT EXISTS class_sessions (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  branch_id INTEGER,
+  series_id TEXT,                 -- sessions created together as a weekly series share this
+  name TEXT NOT NULL,
+  instructor_id INTEGER,
+  date TEXT NOT NULL,
+  start_time TEXT NOT NULL,
+  end_time TEXT NOT NULL,
+  capacity INTEGER NOT NULL DEFAULT 20,
+  location TEXT,
+  notes TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_class_sessions ON class_sessions (gym_id, date);
+
+CREATE TABLE IF NOT EXISTS class_bookings (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  session_id INTEGER NOT NULL REFERENCES class_sessions(id) ON DELETE CASCADE,
+  member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  status TEXT NOT NULL,           -- booked | waitlist | cancelled | attended | no_show
+  created_at TEXT NOT NULL,
+  UNIQUE (session_id, member_id)
+);
+
+CREATE TABLE IF NOT EXISTS pt_packages (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  trainer_id INTEGER,
+  name TEXT NOT NULL,
+  sessions_total INTEGER NOT NULL,
+  price DOUBLE PRECISION NOT NULL DEFAULT 0,
+  commission_percent DOUBLE PRECISION NOT NULL DEFAULT 0,
+  invoice_id INTEGER,
+  expires TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pt_sessions (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  package_id INTEGER NOT NULL REFERENCES pt_packages(id) ON DELETE CASCADE,
+  member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  trainer_id INTEGER,
+  date TEXT NOT NULL,
+  time TEXT,
+  status TEXT NOT NULL DEFAULT 'scheduled',   -- scheduled | completed | cancelled | no_show
+  notes TEXT,
+  rating INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS nutrition_plans (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  calories INTEGER,
+  protein INTEGER,
+  carbs INTEGER,
+  fat INTEGER,
+  water DOUBLE PRECISION,
+  meals TEXT,
+  notes TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS staff_attendance (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  check_in TEXT,
+  check_out TEXT,
+  UNIQUE (user_id, date)
+);
+
+CREATE TABLE IF NOT EXISTS expenses (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  branch_id INTEGER,
+  date TEXT NOT NULL,
+  category TEXT NOT NULL,
+  amount DOUBLE PRECISION NOT NULL,
+  vendor TEXT,
+  method TEXT,
+  note TEXT,
+  created_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_expenses ON expenses (gym_id, date);
+
+CREATE TABLE IF NOT EXISTS coupons (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'percent',     -- percent | flat
+  value DOUBLE PRECISION NOT NULL,
+  valid_to TEXT,
+  max_uses INTEGER,
+  used INTEGER NOT NULL DEFAULT 0,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (gym_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS points (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  points INTEGER NOT NULL,                  -- positive = earned, negative = redeemed
+  reason TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS equipment (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  branch_id INTEGER,
+  name TEXT NOT NULL,
+  asset_code TEXT,
+  brand TEXT,
+  model TEXT,
+  purchase_date TEXT,
+  warranty_until TEXT,
+  status TEXT NOT NULL DEFAULT 'ok',        -- ok | needs_service | out_of_order
+  service_every_days INTEGER,
+  last_service TEXT,
+  notes TEXT
+);
+
+CREATE TABLE IF NOT EXISTS maintenance_logs (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  equipment_id INTEGER NOT NULL REFERENCES equipment(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  kind TEXT NOT NULL,                       -- service | repair | fault
+  cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+  note TEXT,
+  by_name TEXT
+);
+
+CREATE TABLE IF NOT EXISTS products (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  sku TEXT,
+  category TEXT,
+  cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+  price DOUBLE PRECISION NOT NULL DEFAULT 0,
+  stock INTEGER NOT NULL DEFAULT 0,
+  low_stock_at INTEGER NOT NULL DEFAULT 0,
+  active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS sales (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  member_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+  member_name TEXT,
+  total DOUBLE PRECISION NOT NULL,
+  cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+  method TEXT,
+  items JSONB NOT NULL,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sales ON sales (gym_id, date);
+
+-- Shared state so the app can run as several instances behind a load balancer.
+CREATE TABLE IF NOT EXISTS job_locks (name TEXT PRIMARY KEY, until TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS rate_limits (key TEXT NOT NULL, at BIGINT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_rate_limits ON rate_limits (key, at);
+
 CREATE TABLE IF NOT EXISTS dismissed_signals (
   gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
   signal_id TEXT NOT NULL,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Check, Clock, MapPin, Phone } from 'lucide-react';
 import { api } from '../lib/api';
 import { applyBrand, useApi, useMeta, useToast } from '../lib/ctx';
@@ -13,6 +13,7 @@ interface PublicGym extends GymBrand { about: string | null; hours: string | nul
 /** A gym's own public page — its branding, plans and an enquiry form. No other gym is shown here. */
 export default function GymPublic() {
   const { slug } = useParams();
+  const referredBy = useSearchParams()[0].get('ref')?.toUpperCase() ?? '';
   const { platformName } = useMeta();
   const toast = useToast();
   const { data: g, error, loading } = useApi<PublicGym>(`/public/gyms/${slug}`);
@@ -29,7 +30,7 @@ export default function GymPublic() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    try { await api.post(`/public/gyms/${slug}/enquiry`, f); setSent(true); } catch (err) { toast((err as Error).message, 'bad'); } finally { setBusy(false); }
+    try { await api.post(`/public/gyms/${slug}/enquiry`, { ...f, referredBy }); setSent(true); } catch (err) { toast((err as Error).message, 'bad'); } finally { setBusy(false); }
   };
 
   return (
@@ -82,7 +83,7 @@ export default function GymPublic() {
             <Field label="Email (optional)"><input className="input" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
             <Field label="What are you looking for?"><textarea className="input" rows={3} maxLength={200} value={f.interest} onChange={(e) => setF({ ...f, interest: e.target.value })} placeholder="e.g. Weight loss, evening batch, personal training" /></Field>
             <Button type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send enquiry'}</Button>
-            <p className="text-xs text-muted">Your details go only to {g.name}, so they can contact you about membership.</p>
+            <p className="text-xs text-muted">Your details go only to {g.name}, so they can contact you about membership.{referredBy ? ` Referred by member ${referredBy}.` : ''}</p>
           </form>
         )}
       </section>

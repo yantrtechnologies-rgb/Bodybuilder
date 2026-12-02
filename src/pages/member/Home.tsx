@@ -10,7 +10,7 @@ import WorkoutCard from '../../components/WorkoutCard';
 import QR from '../../components/QR';
 
 export default function MemberHome() {
-  const { user, has } = useAuth();
+  const { user, has, gym } = useAuth();
   const { gymName, money } = useMeta();
   const toast = useToast();
   const t = today();
@@ -20,6 +20,7 @@ export default function MemberHome() {
   const notices = useApi<Notice[]>('/notifications');
   const weights = useApi<WeightEntry[]>(coaching ? '/weights' : null);
   const workouts = useApi<Workout[]>(coaching ? '/workouts' : null);
+  const points = useApi<{ balance: number }>('/points');
   const [card, setCard] = useState(false);
   const [inbox, setInbox] = useState(false);
 
@@ -103,6 +104,11 @@ export default function MemberHome() {
           </div>
         ))}
       </div>
+
+      <section className="card flex flex-wrap items-center gap-x-4 gap-y-2 p-4 sm:p-5">
+        <div className="min-w-0 flex-1 basis-48"><p className="font-semibold">Refer a friend{points.data?.balance ? <span className="ml-2 rounded-full bg-accent/15 px-2 py-0.5 text-xs text-accent">{points.data.balance} points</span> : null}</p><p className="text-xs text-muted">Share your link. When your friend joins, you earn loyalty points you can redeem at the gym.</p></div>
+        <Button size="sm" variant="outline" onClick={() => { const url = `${location.origin}/g/${gym?.slug}?ref=${m.code}`; if (navigator.share) navigator.share({ title: gymName, url }).catch(() => {}); else { navigator.clipboard?.writeText(url); toast('Your referral link is copied'); } }}>Share link</Button>
+      </section>
 
       <section className="card p-4 sm:p-5">
         <div className="mb-3 flex items-center justify-between"><h2 className="font-semibold">This week</h2><Link to="/me/activity" className="flex items-center text-sm font-medium text-accent">History <ChevronRight size={15} /></Link></div>

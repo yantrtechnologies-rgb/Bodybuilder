@@ -10,8 +10,10 @@ export const PAYMENT_METHODS = ['Cash', 'UPI', 'Card', 'Bank transfer'];
 /** Assigns or renews a plan: creates the membership and its invoice, and can take a full or part payment now. */
 export default function RenewModal({ member, onClose, onDone }: { member: Member | null; onClose: () => void; onDone: () => void }) {
   const { plans, currency, money } = useMeta();
-  const { user } = useAuth();
+  const { user, has } = useAuth();
   const toast = useToast();
+  const [code, setCode] = useState('');
+  const [coupon, setCoupon] = useState<{ code: string; kind: string; value: number } | null>(null);
   const active = useMemo(() => plans.filter((p) => p.active), [plans]);
   const [planId, setPlanId] = useState<number | ''>('');
   const [startDate, setStartDate] = useState(today());
@@ -32,11 +34,14 @@ export default function RenewModal({ member, onClose, onDone }: { member: Member
     setPlanId(first?.id ?? '');
     setStartDate(member.endDate && member.endDate >= today() ? addDays(member.endDate, 1) : today());
     setAdmission(!member.planId && (first?.admissionFee ?? 0) > 0);
-    setDiscount(''); setReference(''); setMethod('Cash'); setParts(1);
+    setDiscount(''); setReference(''); setMethod('Cash'); setParts(1); setCode(''); setCoupon(null);
   }, [member, active]);
 
   const subtotal = plan ? plan.price + (admission ? plan.admissionFee : 0) : 0;
-  const disc = Math.min(Math.max(Number(discount) || 0, 0), subtotal);
+  const disc = coupon ? Math.round((coupon.kind === 'percent' ? (subtotal * Math.min(coupon.value, 100)) / 100 : Math.min(coupon.value, subtotal)) * 100) / 100 : Math.min(Math.max(Number(discount) || 0, 0), subtotal);
+  const applyCoupon = async () => {
+    try { setCoupon(await api.get(`/coupons/check?code=${encodeURIComponent(code.trim())}`)); } catch (e) { setCoupon(null); toast((e as Error).message, 'bad'); }
+  };
   const tax = plan ? Math.round((subtotal - disc) * plan.taxPercent) / 100 : 0;
   const total = Math.round((subtotal - disc + tax) * 100) / 100;
   const end = plan && startDate ? periodEnd(startDate, plan.durationValue, plan.durationUnit) : null;
@@ -47,7 +52,7 @@ export default function RenewModal({ member, onClose, onDone }: { member: Member
     if (!member || !plan) return;
     setBusy(true);
     try {
-      await api.post(`/members/${member.id}/memberships`, { planId: plan.id, startDate, includeAdmission: admission, discount: disc, amountPaid: Number(paid) || 0, method, reference, instalments: parts });
+      await api.post(`/members/${member.id}/memberships`, { planId: plan.id, startDate, includeAdmission: admission, discount: disc, amountPaid: Number(paid) || 0, method, reference, instalments: parts, coupon: coupon?.code });
       const due = total - (Number(paid) || 0);
       toast(`${member.name} is on ${plan.name} until ${fmtDate(end)}${due > 0.005 ? ` · ${money(due)} still due` : ''}`);
       onDone();
@@ -85,7 +90,12 @@ export default function RenewModal({ member, onClose, onDone }: { member: Member
               Add admission fee <span className="ml-auto tabular-nums text-muted">{money(plan.admissionFee)}</span>
             </label>
           )}
-          {user!.role !== 'receptionist' && (
+          {has('marketing') && (
+            <Field label="Coupon code" className="col-span-2" hint={coupon ? `${coupon.code} applied — ${coupon.kind === 'percent' ? `${coupon.value}% off` : `${money(coupon.value)} off`}` : undefined}>
+              <div className="flex gap-2"><input className="input uppercase" value={code} onChange={(e) => { setCode(e.target.value); setCoupon(null); }} placeholder="Optional" /><Button variant="outline" disabled={!code.trim()} onClick={applyCoupon}>Apply</Button></div>
+            </Field>
+          )}
+          {user!.role !== 'receptionist' && !coupon && (
             <Field label={`Discount (${currency})`} className="col-span-2" hint={user!.role === 'manager' ? 'Managers can discount up to the limit the owner has set' : undefined}>
               <input type="number" min="0" inputMode="decimal" className="input" value={discount} onChange={(e) => setDiscount(e.target.value)} placeholder="0" />
             </Field>

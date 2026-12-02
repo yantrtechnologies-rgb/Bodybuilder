@@ -71,9 +71,9 @@ export function decrypt(blob) {
 export const STAFF_ROLES = ['owner', 'manager', 'receptionist', 'trainer'];
 const PERMS = {
   owner: ['*'],
-  manager: ['members.read', 'members.write', 'members.delete', 'billing.read', 'billing.write', 'billing.refund', 'attendance', 'attendance.override', 'leads', 'coaching', 'reports', 'dashboard.finance', 'plans.read', 'notifications'],
-  receptionist: ['members.read', 'members.write', 'billing.read', 'billing.write', 'attendance', 'leads', 'plans.read'],
-  trainer: ['members.read', 'coaching', 'plans.read'],
+  manager: ['members.read', 'members.write', 'members.delete', 'billing.read', 'billing.write', 'billing.refund', 'attendance', 'attendance.override', 'leads', 'coaching', 'reports', 'dashboard.finance', 'plans.read', 'notifications', 'classes', 'pt', 'finance', 'shop', 'shop.manage', 'equipment', 'marketing', 'analytics'],
+  receptionist: ['members.read', 'members.write', 'billing.read', 'billing.write', 'attendance', 'leads', 'plans.read', 'classes', 'shop', 'equipment'],
+  trainer: ['members.read', 'coaching', 'plans.read', 'classes', 'pt', 'equipment'],
   member: [],
 };
 export const can = (role, perm) => { const list = PERMS[role] || []; return list.includes('*') || list.includes(perm); };

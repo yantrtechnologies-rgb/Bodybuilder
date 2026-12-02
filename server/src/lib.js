@@ -52,13 +52,13 @@ export async function notify(db, gymId, memberId, kind, title, body, dedupeKey) 
 
 // ---------- members ----------
 export const MEMBER_SELECT = `
-  SELECT m.*, p.name AS plan_name, p.category AS plan_category, t.name AS trainer_name,
+  SELECT m.*, p.name AS plan_name, p.category AS plan_category, t.name AS trainer_name, b.name AS branch_name,
     (SELECT MAX(date) FROM attendance a WHERE a.member_id = m.id) AS last_visit,
     (SELECT COUNT(*)::int FROM attendance a WHERE a.member_id = m.id) AS visits,
     EXISTS (SELECT 1 FROM users u WHERE u.member_id = m.id) AS has_account,
     COALESCE((SELECT SUM(i.total - i.amount_paid) FROM invoices i WHERE i.member_id = m.id AND i.status IN ('unpaid', 'partial')), 0)::float8 AS balance,
     (SELECT MIN(i.due_date) FROM invoices i WHERE i.member_id = m.id AND i.status IN ('unpaid', 'partial')) AS next_due
-  FROM members m LEFT JOIN plans p ON p.id = m.plan_id LEFT JOIN users t ON t.id = m.trainer_id`;
+  FROM members m LEFT JOIN plans p ON p.id = m.plan_id LEFT JOIN users t ON t.id = m.trainer_id LEFT JOIN branches b ON b.id = m.branch_id`;
 
 /** One definition of membership status, used by lists, check-in rules and reminders alike. */
 export function decorate(m) {
@@ -80,6 +80,7 @@ export async function getMember(db, req, id) {
   if (!m) fail(404, 'Member not found');
   if (req.user.role === 'member' && req.user.memberId !== m.id) fail(403, 'You can only access your own records');
   if (req.user.role === 'trainer' && m.trainerId !== req.user.id) fail(403, 'This member is not assigned to you');
+  if (req.user.role !== 'member' && req.user.branchId && m.branchId !== req.user.branchId) fail(403, 'This member belongs to another branch');
   return decorate(m);
 }
 
@@ -87,6 +88,33 @@ export async function getMember(db, req, id) {
 export function scope(req, requestedMemberId) {
   if (req.user.role === 'member') return { memberId: req.user.memberId ?? fail(403, 'No member profile is linked to this account'), trainerId: null };
   return { memberId: requestedMemberId == null || requestedMemberId === '' ? null : toId(requestedMemberId), trainerId: req.user.role === 'trainer' ? req.user.id : null };
+}
+
+/** The access rules, in one place — used at the front desk, for self check-in and by door controllers. */
+export function accessProblem(gym, m) {
+  if (m.status === 'frozen') return 'This membership is frozen.';
+  if (m.status === 'suspended') return 'This membership is suspended.';
+  if (m.status === 'cancelled') return 'This membership was cancelled.';
+  if (m.status === 'prospect') return 'No membership has been started yet.';
+  if (m.status === 'expired') return `The membership expired on ${m.endDate}.`;
+  if (m.status === 'overdue' && gym.blockOverdueCheckin) return `A payment of ${m.balance} is overdue.`;
+  return null;
+}
+
+/** Audiences for announcements and campaigns. */
+export const SEGMENTS = {
+  all: (m) => m.status !== 'cancelled',
+  current: (m) => ['active', 'expiring', 'trial', 'overdue'].includes(m.status),
+  expiring: (m) => m.status === 'expiring',
+  expired: (m) => m.status === 'expired',
+  overdue: (m) => m.status === 'overdue',
+  prospects: (m) => m.status === 'prospect',
+  inactive: (m) => ['active', 'expiring', 'trial', 'overdue'].includes(m.status) && (!m.lastVisit || diffDays(today(), m.lastVisit) >= 14),
+  birthday: (m) => m.status !== 'cancelled' && m.dob?.slice(5, 7) === today().slice(5, 7),
+};
+
+export async function findCoupon(db, gymId, code) {
+  return db.one('SELECT * FROM coupons WHERE gym_id = $1 AND UPPER(code) = UPPER($2) AND active AND (valid_to IS NULL OR valid_to >= $3) AND (max_uses IS NULL OR used < max_uses)', [gymId, String(code).trim(), today()]);
 }
 
 // ---------- billing ----------
@@ -174,6 +202,21 @@ export async function runAutoRenewals(db) {
     created++;
   }
   return created;
+}
+
+/** A one-line invoice for anything that is not a membership term (personal training packages, etc.). */
+export async function simpleInvoice(tx, { gymId, member, description, amount, kind = 'other', dueDate }) {
+  const t = today();
+  const number = `INV-${pad5(await nextSeq(tx, gymId, 'invoice'))}`;
+  const total = money(amount);
+  const invoice = await tx.one(
+    `INSERT INTO invoices (gym_id, number, member_id, member_name, issue_date, due_date, subtotal, total, status, kind, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9, $10) RETURNING *`,
+    [gymId, number, member.id, member.name, t, dueDate ?? t, total, total === 0 ? 'paid' : 'unpaid', kind, now()],
+  );
+  await tx.q('INSERT INTO invoice_items (gym_id, invoice_id, description, amount) VALUES ($1, $2, $3, $4)', [gymId, invoice.id, description, total]);
+  if (total > 0) await notify(tx, gymId, member.id, 'invoice', `Invoice ${number}`, `${description} — amount due ${total}.`, `inv:${invoice.id}:created`);
+  return invoice;
 }
 
 const invoiceStatus = (total, paid) => (paid <= 0.005 ? (total <= 0.005 ? 'paid' : 'unpaid') : paid >= total - 0.005 ? 'paid' : 'partial');

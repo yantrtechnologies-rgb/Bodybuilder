@@ -2,64 +2,73 @@
 
 Last updated: 2 December 2026.
 
-The specification describes a three-phase product. This repository implements **most of Phase 1 (the MVP)** plus the leads pipeline from Phase 2. It is a working, tested foundation — **it is not yet production-ready** by the specification's own acceptance criteria. This page says exactly where it stands.
+All three phases of the specification now have working, tested code for everything that can be built without an outside account, hardware or app-store listing. **It is still not production-ready**: the integrations below have not run against the real services, and the security and operations items at the end are open. This page says exactly where each part stands.
 
-Legend: **Done** = built, connected to the backend and exercised by tests or by hand · **Partial** = usable but narrower than specified · **Not started**.
+Legend: **Done** = built, connected to the backend, covered by automated tests or checked by hand · **Partial** = usable but narrower than specified · **Needs outside input** = cannot be finished from code alone · **Not started**.
 
-## By specification section
+## Phase 1 — MVP
 
-| § | Area | Status | Notes |
-|---|---|---|---|
-| 2A | SaaS super administrator | Partial | Gyms list, approve/suspend, plans with limits and feature flags, trial/grace/referral settings, record subscription payments, MRR, audit log, audited reset link for a locked-out owner. No support tickets, announcements, infrastructure monitoring or audited support access into a gym. |
-| 2B | Gym owner | Partial | Registration, branding, staff, plans, billing, dashboards, rules, referrals, full data export, subscription payment history. No branches, expenses, equipment or inventory. |
-| 2C–2E | Manager, receptionist, trainer | Done | Server-enforced permissions; manager discount limit; trainers see only assigned members. No trainer earnings or commissions. |
-| 2F | Member | Partial | Membership, invoices, receipts, digital card, QR check-in, workouts, progress, notifications. No class or PT booking, referrals or service requests. |
-| 3 | Onboarding & white-label | Partial | 3-step wizard; name, logo, colour, tagline, public page at `/g/<slug>`, branded invoices and member app. No cover image, photo gallery, custom domain or per-gym mobile apps. A login belongs to one gym (no multi-gym switching). |
-| 4 | Gym-owner referrals | Partial | Codes, links, tracking, configurable reward (free days) on the referred gym's first payment, strict data separation. No cash commissions or fraud scoring. |
-| 5 | Member management | Partial | Auto membership ID, profile, statuses (prospect, trial, active, expiring, overdue, expired, frozen, suspended, cancelled), search, filters, CSV import with duplicate detection, CSV export. No signed agreements/consent records, tags, or public self-registration with payment. |
-| 6 | Membership plans | Partial | Any duration (days/weeks/months/years), category, price, admission fee, tax, hide/show, price history preserved. Instalments are chosen when a plan is assigned (see §7). No coupons, time-of-day or branch restrictions, freeze rules, lifetime plans. |
-| 7 | Payments & billing | Partial | Invoices, part and advance payments at assignment, offline payments, discounts with role limits, refunds, receipts, printable GST-style invoice, outstanding tracking, Razorpay payment links with signed, idempotent webhook. **The Razorpay path is unit-tested with simulated webhooks but has not been run against a live Razorpay account.** Instalment schedules (2–12 monthly instalments, each its own invoice with its own due date and reminders). Automatic renewal for members who opt in: the next term and invoice are created a configurable number of days before expiry — **it creates the invoice; it does not charge the member** (no UPI AutoPay or card mandates). No settlement/reconciliation reports or gateway-fee tracking. One payment applies to one invoice. |
-| 8 | Reminders & notifications | Partial | Configurable schedule, de-duplicated hourly engine, in-app delivery, announcements, delivery log. Email copies through Resend once `RESEND_API_KEY` and `EMAIL_FROM` are set: sent once, failures recorded with the reason and retried up to three times — **tested with a stand-in mail sender, not yet against the real Resend service.** **WhatsApp, SMS and push are not connected.** No templates editor, consent/opt-out management. |
-| 9 | Attendance & access | Partial | Desk check-in, card scan (keyboard-wedge scanners), member self check-in via entrance QR, access rules with audited override, daily list. No RFID/biometric/turnstile integration, peak-hour or occupancy analytics. |
-| 10 | Sales CRM | Partial | 10-stage board with drag and drop, list view, follow-ups, assignment, notes/calls history, lost reasons, public enquiry capture, one-step conversion to member. No automated follow-ups, targets, campaign ROI or Meta lead-ads integration. |
-| 11–12 | Classes, personal training | Not started | |
-| 13–14 | Workouts, nutrition, progress | Partial | Workout programmes, daily logs, weight and BMI tracking. No exercise library/videos, nutrition plans, body measurements or progress photos. |
-| 15–18 | Staff/payroll, expenses, POS, equipment | Not started | Staff logins and roles exist; nothing else. |
-| 19 | Marketing & engagement | Not started | Apart from announcements and the public gym page. |
-| 20 | Member mobile app | Partial | Mobile-first installable web app (PWA). Not packaged for the Play Store or App Store. |
-| 21 | Owner analytics | Partial | Active members, check-ins, renewals due, collected/outstanding, attendance, collections, growth and plan-mix charts, CSV reports. No retention/churn/ARPM KPIs, branch or trainer filters, Excel or PDF export. |
-| 22 | AI features | Not started | The dashboard's Action Centre is transparent rules, not AI. |
-| 23 | Multi-branch & franchise | Not started | |
-| 24 | Support tickets | Not started | |
-| 25 | SaaS subscriptions | Partial | Trial, monthly/yearly, member and staff limits, feature flags, upgrade/downgrade, grace then read-only, referral credit — all configurable without code. Subscription payments are recorded by hand; no online checkout, coupons or subscription invoices PDF. |
-| 26 | UI/UX | Partial | Responsive, gym-branded, dark theme. **No light mode. English only (no Hindi/Odia).** |
-| 27 | Architecture | Done | One modular backend for web and mobile; PostgreSQL; no platform lock-in. |
-| 28 | Database | Partial | 22 tables with keys, constraints and indexes. Entities for unbuilt modules are absent. No ER diagram or data dictionary document. |
-| 29 | Security & privacy | Partial | See below. |
-| 30 | Acceptance tests | Partial | 19 automated API tests. Scenarios 1–8, 13–18, 23–25 are covered; 10–12 only via simulated webhooks; 9 and 27 for in-app and (stand-in) email delivery; 19–22, 26, 28–30 not covered. No performance, penetration or backup-restore testing. |
-| 32 | Pre-development documents | Not produced | This status page and the README are the only documents. The 20 listed deliverables (PRD, BRD, wireframes, API docs, guides …) have not been written. |
+| Area | Status | Notes |
+|---|---|---|
+| SaaS administrator portal | Done | Gyms, approve/suspend, plans with limits and 12 feature switches, trial/grace/referral settings, subscription payments, MRR, audit log, owner reset links. |
+| Gym registration and branding | Done | 3-step sign-up, name, logo, colour, public page at `/g/<slug>`, branded member app and invoices. No custom domains or cover photo gallery. |
+| Tenant isolation | Done | Every query filtered by gym; 31 tests include direct cross-gym requests on every module. Database-level row security not yet added. |
+| Gym-owner referrals | Done | Codes, links, reward days on first payment, no data shared. |
+| Member management | Done | Auto IDs, nine statuses, search, filters, CSV import/export, holds, branch. No signed-agreement storage or tags. |
+| Membership plans | Done | Any duration, category, admission fee, tax, coupons, instalments, price history. No time-of-day restrictions or lifetime plans. |
+| Payment scheduling, invoices, receipts | Done | Invoices, part payments, instalments, refunds, automatic renewal invoices, printable invoices. |
+| Online payments | Needs outside input | Razorpay payment links with signed, idempotent webhook are written and tested with simulated webhooks. **Never run against a real Razorpay account.** No UPI AutoPay. Parked at your request. |
+| Automated reminders | Partial | Hourly, de-duplicated, configurable schedule, in-app delivery. Email written for Resend and tested with a stand-in sender; **to be switched to Amazon SES**. WhatsApp: see `WHATSAPP.md`. SMS and push not started. |
+| QR attendance | Done | Desk, card scan, entrance QR self check-in, access rules, audited overrides, device API for turnstiles. |
+| Member app | Partial | Installable mobile web app with all member features. Not packaged for the app stores. |
+| Owner dashboards | Done | |
+| SaaS subscriptions | Partial | Limits, feature gating, upgrade/downgrade, grace then read-only. Subscription payments are recorded by hand; no online checkout. |
+| Accounts | Done | Roles, two-step login, password reset links, data export. Two-step login is optional, not enforced. |
 
-## Security: in place and missing
+## Phase 2 — growth and operations
 
-In place: tenant filter on every gym query, role checks on the server, scrypt password hashing, signed sessions that are invalidated by a password change, optional two-step login with an authenticator app for every account, single-use expiring password-reset links (by email, or issued by the owner / platform support and audited), owner data export, login/registration rate limiting, input validation, parameterised SQL throughout, webhook signature verification, idempotent payment processing, encrypted gateway secrets, audit log for money and access overrides, no secrets in frontend code.
+| Area | Status | Notes |
+|---|---|---|
+| Sales CRM | Done | 10-stage board, follow-ups, history, public enquiry capture, one-step conversion, member referral credit. No Meta lead-ads import or sales targets. |
+| Class bookings | Done | Single or weekly series, capacity, waiting list with automatic promotion, clash prevention, attendance marking, member self-booking. Classes are free with membership; no paid drop-in classes. |
+| Personal training | Done | Packages invoiced like any sale, session booking, completion and no-show deduct from the package, member ratings, trainer scoping. No trainer commission payouts (commission % is stored, not paid out). |
+| Workout and nutrition plans | Partial | Workout programmes, daily logs, weight/BMI, nutrition plans with targets and meals. No exercise video library, body measurements or progress photos. |
+| Staff management | Partial | Roles, branch assignment, shift note, monthly salary, clock in/out with a 30-day record. No leave requests, rosters or payslips. |
+| Marketing | Partial | Campaigns to eight audiences, coupon codes, member referral points with redemption. No scheduled or automated campaigns, surveys or challenges. |
+| Expenses | Done | Expense log, six-month profit and loss with documented formula, equipment costs flow in automatically. |
+| Advanced analytics | Done | Eight KPIs each with its formula, peak hours and days, collections by plan, trainer and branch tables. No custom date range or PDF export. |
+| Multi-branch | Partial | Branches, members and staff per branch, branch-limited staff, branch figures in analytics. One price list for all branches; payments are not reported per branch. |
 
-Missing before real customer data: database-level row security as a second line of defence, making two-step login mandatory for owners and the platform admin (it is optional today, with no backup codes), OTP login by SMS, shared rate-limit store for more than one server, automated backups with a tested restore (on AWS, RDS automated backups cover this once enabled — restore still has to be rehearsed), member data deletion workflow and retention policy, security headers/CSP review, an independent penetration test, and a DPDP Act review of consent and notices.
+## Phase 3 — differentiation
 
-## Needs something from outside before it can work
+| Area | Status | Notes |
+|---|---|---|
+| Retention risk | Done (rule-based) | Explainable score from five published rules, as the spec asks for the first stage. No predictive model. |
+| Equipment maintenance | Done | Asset register, service schedule, fault reports from staff and members, repair costs. |
+| POS and inventory | Done | Product catalogue, till, stock control, low-stock warnings, returns. No barcode camera scanning, suppliers or purchase orders. |
+| Biometric and smart-lock integration | Needs outside input | A device API (`POST /api/access/check`) is ready and tested. Connecting a real turnstile or biometric reader needs that device and its vendor's configuration. Face recognition not started. |
+| Gym discovery marketplace | Done | Opt-in public directory at `/gyms` with search. |
+| AI business assistant, AI fitness and marketing assistants | Not started | Needs an AI model account (for example Amazon Bedrock on AWS) and a decision on cost per gym. |
+| Wearable integrations | Not started | Needs developer accounts with each wearable vendor. |
+| White-label mobile apps | Not started | Needs Apple and Google developer accounts and a build per gym. |
+| Franchise management, enterprise API | Not started | Multi-branch covers the single-owner case only. |
 
-| Capability | What is needed |
-|---|---|
-| Online payments | A Razorpay account per gym (KYC by Razorpay); test-mode run before going live |
-| WhatsApp reminders | Meta WhatsApp Business API access, approved message templates |
-| SMS | An SMS gateway and DLT registration (India) |
-| Email | A Resend account and a verified sending domain; then set `RESEND_API_KEY` and `EMAIL_FROM` |
-| Push notifications | Firebase project; native app wrappers |
-| Play Store / App Store | Developer accounts (Google one-time fee, Apple yearly fee), app review |
-| Biometric / RFID / turnstiles | The specific hardware and its vendor SDK |
-| GST e-invoicing | A CA's review of invoice format and tax treatment |
+## Not in any phase list but in the specification
 
-## Suggested next steps
+Support tickets (§24), light mode and Hindi/Odia (§26), and the 20 pre-development documents (§32) are **not started**.
 
-1. Finish Phase 1 with real accounts: live Razorpay test-mode run, real email send through Resend, WhatsApp delivery, backups with a rehearsed restore.
-2. Pilot with one or two real gyms on the hosted version.
-3. Phase 2 in order of gym demand: multi-branch, classes and PT booking, expenses, staff attendance.
+## Before real customer data
+
+- Run the app and its tests against a real PostgreSQL server (it has only run on the embedded engine).
+- Live Razorpay test-mode run; SES email; WhatsApp.
+- Database row-level security as a second line of defence.
+- Make two-step login mandatory for owners and the platform admin; add backup codes.
+- Automated backups and one rehearsed restore.
+- Member data deletion workflow and retention policy; DPDP Act review of consent wording.
+- Independent security test.
+- The larger screens load as one 1 MB script; split it for slower phones.
+
+## Related guides
+
+- `AWS.md` — how the app maps onto AWS and what changes on the day.
+- `WHATSAPP.md` — what is needed for WhatsApp and how to get it.

@@ -35,6 +35,7 @@ export default function Landing() {
           <nav className="flex items-center gap-1 sm:gap-2">
             <a href="#features" className="hidden rounded-lg px-3 py-2 text-sm text-muted hover:text-ink sm:block">Features</a>
             <a href="#plans" className="hidden rounded-lg px-3 py-2 text-sm text-muted hover:text-ink sm:block">Plans</a>
+            <Link to="/gyms" className="hidden rounded-lg px-3 py-2 text-sm text-muted hover:text-ink sm:block">Find a gym</Link>
             {!user && <Link to="/login" className="rounded-lg px-3 py-2 text-sm text-muted hover:text-ink">Sign in</Link>}
             <Link to={entry} className="btn btn-primary btn-sm">{user ? 'Open app' : 'Start free'}</Link>
           </nav>

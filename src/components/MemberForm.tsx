@@ -1,20 +1,21 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { useApi, useToast } from '../lib/ctx';
-import type { Member, Staff } from '../lib/types';
+import type { Branch, Member, Staff } from '../lib/types';
 import { Button, Field, Modal } from './ui';
 
 export const GOALS = ['General fitness', 'Fat loss', 'Muscle gain', 'Strength', 'Endurance', 'Toning', 'Flexibility', 'Powerlifting'];
 
 const blank = {
   name: '', email: '', phone: '', gender: '', dob: '', address: '', emergencyContact: '', goal: '', notes: '', healthNotes: '',
-  height: '', goalWeight: '', trainerId: '', startDate: '', endDate: '',
+  height: '', goalWeight: '', trainerId: '', branchId: '', startDate: '', endDate: '',
 };
 
 /** Add or edit a member. A new member gets their membership ID automatically; the plan is chosen in the next step. */
 export default function MemberForm({ target, onClose, onSaved }: { target: Member | 'new' | null; onClose: () => void; onSaved: (m: Member, created: boolean) => void }) {
   const toast = useToast();
   const staff = useApi<Staff[]>(target ? '/staff' : null);
+  const branches = useApi<Branch[]>(target ? '/branches' : null);
   const [f, setF] = useState(blank);
   const [busy, setBusy] = useState(false);
   const editing = target && target !== 'new' ? target : null;
@@ -63,6 +64,11 @@ export default function MemberForm({ target, onClose, onSaved }: { target: Membe
         <Field label="Trainer" className="col-span-2 sm:col-span-1">
           <select className="input" value={f.trainerId} onChange={set('trainerId')}><option value="">Not assigned</option>{trainers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
         </Field>
+        {(branches.data?.length ?? 0) > 1 && (
+          <Field label="Branch" className="col-span-2">
+            <select className="input" value={f.branchId} onChange={set('branchId')}>{!editing && <option value="">Default</option>}{branches.data!.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+          </Field>
+        )}
         <Field label="Height (cm)"><input className="input" type="number" inputMode="decimal" min="50" max="260" value={f.height} onChange={set('height')} /></Field>
         <Field label="Goal weight (kg)"><input className="input" type="number" inputMode="decimal" step="0.1" min="20" max="400" value={f.goalWeight} onChange={set('goalWeight')} /></Field>
         <Field label="Address" className="col-span-2 sm:col-span-1"><input className="input" value={f.address} onChange={set('address')} /></Field>

@@ -14,7 +14,7 @@ const STAGES: { key: string; label: string; dot: string }[] = [
 ];
 const SOURCES = ['Walk-in', 'Website', 'Instagram', 'Facebook', 'Referral', 'Corporate', 'Phone call', 'Other'];
 const stageLabel = (key: string) => STAGES.find((s) => s.key === key)?.label ?? key;
-const blank = { name: '', phone: '', email: '', source: 'Walk-in', interest: '', followUp: '', assignedTo: '', note: '' };
+const blank = { name: '', phone: '', email: '', source: 'Walk-in', interest: '', followUp: '', assignedTo: '', note: '', referredBy: '' };
 
 export default function Leads() {
   const toast = useToast();
@@ -125,6 +125,7 @@ export default function Leads() {
           <Field label="Source"><select className="input" value={f.source} onChange={set('source')}>{SOURCES.map((s) => <option key={s}>{s}</option>)}</select></Field>
           <Field label="Follow up on"><input className="input" type="date" value={f.followUp} onChange={set('followUp')} /></Field>
           <Field label="Interested in" className="col-span-2"><input className="input" value={f.interest} onChange={set('interest')} placeholder="e.g. Annual plan, personal training" /></Field>
+          <Field label="Referred by (member ID, optional)" className="col-span-2" hint="The member earns loyalty points when this lead joins"><input className="input uppercase" value={f.referredBy} onChange={set('referredBy')} placeholder="e.g. IF-0001" /></Field>
           <Field label="Assign to" className="col-span-2"><select className="input" value={f.assignedTo} onChange={set('assignedTo')}><option value="">Nobody yet</option>{(staff.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
         </form>
       </Modal>

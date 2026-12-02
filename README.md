@@ -6,11 +6,12 @@ A subscription platform (SaaS) for gyms, yoga studios and fitness centres. Every
 |---|---|---|
 | Marketing site & gym sign-up | `/`, `/register` | Gym owners |
 | Platform console | `/platform` | SaaS super administrator |
-| Gym workspace | `/dashboard`, `/members`, `/attendance`, `/billing`, `/leads`, `/workouts`, `/logs`, `/weight`, `/reports`, `/reminders`, `/settings` | Owner, manager, receptionist, trainer |
-| Member app | `/me`, `/me/payments`, `/me/activity`, `/me/workouts`, `/me/weight`, `/me/profile` | Members |
+| Gym workspace | Front desk: `/dashboard`, `/members`, `/attendance`, `/billing`, `/leads`, `/classes`, `/shop` · Coaching: `/training`, `/workouts`, `/logs`, `/weight` · Business: `/analytics`, `/finance`, `/marketing`, `/equipment`, `/reports`, `/reminders` · `/settings` | Owner, manager, receptionist, trainer |
+| Member app | `/me`, `/me/classes`, `/me/payments`, `/me/activity`, `/me/training`, `/me/workouts`, `/me/weight`, `/me/profile` | Members |
+| Gym directory | `/gyms` | Anyone — only gyms that opted in |
 | A gym's public page | `/g/<gym-slug>` | Anyone — shows that gym's plans and an enquiry form |
 
-**What is built, what is partial and what is not started is tracked honestly in [docs/STATUS.md](docs/STATUS.md).** Read that before planning a launch.
+**What is built, what is partial and what is not started is tracked honestly in [docs/STATUS.md](docs/STATUS.md).** Read that before planning a launch. See also [docs/AWS.md](docs/AWS.md) and [docs/WHATSAPP.md](docs/WHATSAPP.md).
 
 ## Run it locally
 
@@ -35,7 +36,7 @@ On the sign-in page (local development only) there are one-tap buttons for each 
 npm test
 ```
 
-19 end-to-end API tests on a throwaway database: two-gym onboarding and branding, cross-gym access attempts, invoices, part payments, refunds, role limits, check-in rules, duplicate payment webhooks, reminder de-duplication, lead conversion, subscription limits/upgrades/expiry, plan-price history, instalments, automatic renewal, password reset, two-step login, email delivery and retry, and data export.
+31 end-to-end API tests on a throwaway database. They cover onboarding and branding, cross-gym access attempts on every module, invoices, part payments, instalments, refunds, automatic renewal, role and branch limits, check-in rules, duplicate payment webhooks, reminders and email retry, password reset, two-step login, leads, classes (capacity, waiting list, clashes), personal training packages, shop stock, coupons, expenses and profit & loss, analytics, equipment, loyalty points, the door-controller API, the gym directory and subscription limits.
 
 ## Production
 
@@ -44,7 +45,7 @@ npm run build
 DATABASE_URL=postgres://… AUTH_SECRET=… NODE_ENV=production npm start
 ```
 
-One Node process serves the API and the built web app on `PORT`. With `DATABASE_URL` set it uses a real PostgreSQL server (for example AWS RDS); the schema is created automatically. See `.env.example` for every setting.
+One Node process serves the API and the built web app on `PORT`; a `Dockerfile` packages it as one container. With `DATABASE_URL` set it uses a real PostgreSQL server (for example AWS RDS); the schema is created automatically. See `.env.example` for every setting.
 
 ## How the important parts work
 
@@ -65,7 +66,8 @@ React 19, TypeScript, Vite, Tailwind CSS 4, Recharts · Node.js, Express 5 · Po
 ```
 server/src/   schema.js · db.js · auth.js (roles) · lib.js (billing, reminders) · app.js (public, auth, platform)
               routes-gym.js (settings, staff, plans, members, invoices, payments) · routes-ops.js (attendance, leads, coaching, notifications)
+              routes-more.js (branches, classes, personal training, nutrition, expenses, shop, equipment, points, analytics) · mail.js · totp.js
 server/test/  app.test.js
 src/          lib/ · components/ · pages/ (Landing, Login, Register, GymPublic, Platform, admin/*, member/*)
-docs/         STATUS.md
+docs/         STATUS.md · AWS.md · WHATSAPP.md
 ```

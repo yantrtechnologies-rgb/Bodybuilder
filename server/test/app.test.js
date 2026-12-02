@@ -343,3 +343,183 @@ test('19. owner can export all of their gym data — and only theirs', async () 
   for (const leaked of ['passwordHash', 'salt', 'rzpKeySecret', 'totpSecret', 'Member One', 'alpha.test']) assert.equal(text.includes(leaked), false, `${leaked} must not appear`);
   assert.equal((await call('GET', '/gym/export', await login('desk@gamma.test', 'password-new'))).status, 403);
 });
+
+// ================= Phase 2 and 3 modules, on a fourth gym =================
+test('20. new modules follow the subscription plan', async () => {
+  const d = await ok('POST', '/public/register', null, { gymName: 'Delta Gym', ownerName: 'Dev', email: 'd@delta.test', password: 'password-d' });
+  S.d = d.token; S.gymD = d.gym;
+  assert.equal((await call('GET', '/products', S.d)).status, 402, 'the shop is not in Professional');
+  assert.equal((await call('POST', '/branches', S.d, { name: 'Second' })).status, 402);
+  const gym = (await ok('GET', '/platform/gyms', S.admin)).find((g) => g.slug === d.gym.slug);
+  const premium = (await ok('GET', '/platform/plans', S.admin)).find((p) => p.code === 'premium');
+  await ok('PUT', `/platform/gyms/${gym.id}`, S.admin, { saasPlanId: premium.id });
+  assert.equal((await call('GET', '/products', S.d)).status, 200);
+
+  S.planD = await ok('POST', '/plans', S.d, { name: 'Monthly', durationValue: 1, durationUnit: 'month', price: 2000 });
+  S.d1 = await ok('POST', '/members', S.d, { name: 'Dee One', phone: '911' });
+  S.d2 = await ok('POST', '/members', S.d, { name: 'Dee Two', phone: '912' });
+  S.d3 = await ok('POST', '/members', S.d, { name: 'Dee Three', phone: '913' });
+  for (const m of [S.d1, S.d2]) await ok('POST', `/members/${m.id}/memberships`, S.d, { planId: S.planD.id, amountPaid: 2000 });
+  await ok('POST', '/staff', S.d, { name: 'Tina Trainer', email: 'tina@delta.test', role: 'trainer', password: 'password-t1' });
+  await ok('POST', '/staff', S.d, { name: 'Ravi Desk', email: 'ravi@delta.test', role: 'receptionist', password: 'password-r1' });
+  S.tina = await login('tina@delta.test', 'password-t1');
+  S.ravi = await login('ravi@delta.test', 'password-r1');
+  S.staffD = await ok('GET', '/staff', S.d);
+});
+
+test('21. classes: capacity is never exceeded, waiting list is promoted, clashes and lapsed members are refused', async () => {
+  const day = addDays(today(), 1);
+  const { id } = await ok('POST', '/classes', S.d, { name: 'Yoga', date: day, startTime: '18:00', endTime: '19:00', capacity: 1 });
+  const made = await ok('POST', '/classes', S.d, { name: 'HIIT', date: day, startTime: '18:30', endTime: '19:15', capacity: 5, repeatWeeks: 2 });
+  assert.equal(made.created, 3, 'a weekly series creates one session per week');
+  assert.equal((await ok('POST', `/classes/${id}/book`, S.d, { memberId: S.d1.id })).status, 'booked');
+  assert.equal((await ok('POST', `/classes/${id}/book`, S.d, { memberId: S.d2.id })).status, 'waitlist');
+  assert.equal((await call('POST', `/classes/${id}/book`, S.d, { memberId: S.d1.id })).status, 409, 'no double booking');
+  assert.equal((await call('POST', `/classes/${made.id}/book`, S.d, { memberId: S.d1.id })).status, 409, 'overlapping class is refused');
+  assert.equal((await call('POST', `/classes/${id}/book`, S.d, { memberId: S.d3.id })).status, 403, 'no membership, no booking');
+  await ok('POST', `/classes/${id}/cancel`, S.d, { memberId: S.d1.id });
+  const roster = await ok('GET', `/classes/${id}/bookings`, S.d);
+  assert.deepEqual(roster.map((r) => [r.memberName, r.status]), [['Dee Two', 'booked']], 'the waiting member took the freed place');
+  const listed = (await ok('GET', `/classes?from=${day}&to=${day}`, S.d)).find((c) => c.id === id);
+  assert.equal(listed.booked, 1);
+  assert.equal((await call('POST', `/classes/${id}/book`, S.a, { memberId: S.m1.id })).status, 404, 'another gym cannot book into this class');
+  assert.equal((await call('POST', '/classes', S.d, { name: 'Bad', date: day, startTime: '19:00', endTime: '18:00' })).status, 400);
+});
+
+test('22. personal training: sessions come off the package and cannot be over-booked', async () => {
+  const tina = S.staffD.find((u) => u.email === 'tina@delta.test');
+  const pkg = await ok('POST', '/pt/packages', S.d, { memberId: S.d1.id, trainerId: tina.id, sessionsTotal: 2, price: 3000, amountPaid: 1000 });
+  const inv = (await ok('GET', `/invoices?memberId=${S.d1.id}`, S.d)).find((i) => i.id === pkg.invoiceId);
+  assert.equal(inv.total, 3000);
+  assert.equal(inv.status, 'partial');
+  const s1 = await ok('POST', '/pt/sessions', S.tina, { packageId: pkg.id, date: today(), time: '07:00' });
+  await ok('POST', '/pt/sessions', S.tina, { packageId: pkg.id, date: addDays(today(), 2) });
+  assert.equal((await call('POST', '/pt/sessions', S.tina, { packageId: pkg.id, date: addDays(today(), 3) })).status, 400, 'both sessions are already scheduled');
+  await ok('PUT', `/pt/sessions/${s1.id}`, S.tina, { status: 'completed', notes: 'Good form' });
+  const after = (await ok('GET', '/pt/packages', S.tina))[0];
+  assert.equal(after.used, 1);
+  assert.equal(after.scheduled, 1);
+  assert.equal((await call('POST', '/pt/packages', S.tina, { memberId: S.d1.id, sessionsTotal: 5, price: 1 })).status, 403, 'trainers cannot sell packages');
+  assert.equal((await ok('GET', '/pt/packages', S.ravi).catch(() => null)), null, 'receptionists have no access to training');
+});
+
+test('23. shop: stock and sale move together; an oversell changes nothing; a return restores stock', async () => {
+  const bar = await ok('POST', '/products', S.d, { name: 'Protein Bar', price: 90, cost: 55, stock: 5, lowStockAt: 2 });
+  assert.equal((await call('POST', '/products', S.ravi, { name: 'Sneaky', price: 1 })).status, 403, 'receptionists sell but do not manage the catalogue');
+  const sale = await ok('POST', '/sales', S.ravi, { items: [{ productId: bar.id, qty: 3 }], method: 'UPI' });
+  assert.equal(sale.total, 270);
+  assert.equal((await call('POST', '/sales', S.ravi, { items: [{ productId: bar.id, qty: 3 }] })).status, 409);
+  const stock = async () => (await ok('GET', '/products', S.d)).find((p) => p.id === bar.id).stock;
+  assert.equal(await stock(), 2);
+  assert.equal((await ok('GET', '/sales', S.d)).length, 1, 'the refused sale left no record');
+  await ok('DELETE', `/sales/${sale.id}`, S.d);
+  assert.equal(await stock(), 5);
+});
+
+test('24. coupons: applied by anyone at the desk, limited by uses', async () => {
+  await ok('POST', '/coupons', S.d, { code: 'HALF', kind: 'percent', value: 50, maxUses: 1, active: true });
+  const r = await ok('POST', `/members/${S.d3.id}/memberships`, S.ravi, { planId: S.planD.id, coupon: 'half' });
+  assert.equal((await ok('GET', `/invoices/${r.invoiceId}`, S.d)).total, 1000);
+  assert.equal((await call('POST', `/members/${S.d3.id}/memberships`, S.ravi, { planId: S.planD.id, coupon: 'HALF' })).status, 400, 'used up');
+  assert.equal((await call('POST', `/members/${S.d3.id}/memberships`, S.ravi, { planId: S.planD.id, coupon: 'NOPE' })).status, 400);
+});
+
+test('25. branches: staff tied to a branch only see that branch', async () => {
+  const main = (await ok('GET', '/branches', S.d))[0];
+  const north = await ok('POST', '/branches', S.d, { name: 'North' });
+  await ok('PUT', `/members/${S.d2.id}`, S.d, { branchId: north.id });
+  const ravi = S.staffD.find((u) => u.email === 'ravi@delta.test');
+  await ok('PUT', `/staff/${ravi.id}`, S.d, { branchId: north.id, salary: 15000 });
+  const seen = await ok('GET', '/members', S.ravi);
+  assert.deepEqual(seen.map((m) => m.name), ['Dee Two']);
+  assert.equal((await call('GET', `/members/${S.d1.id}`, S.ravi)).status, 403);
+  const created = await ok('POST', '/members', S.ravi, { name: 'North Walk-in' });
+  assert.equal(created.branchId, north.id, 'new members join the staff member’s branch');
+  assert.equal((await call('DELETE', `/branches/${north.id}`, S.d)).status, 409, 'a branch with members cannot be deleted');
+  assert.equal((await ok('GET', '/members', S.d)).filter((m) => m.branchId === main.id).length, 2);
+});
+
+test('26. expenses, profit & loss and analytics reconcile with the ledgers', async () => {
+  await ok('POST', '/expenses', S.d, { date: today(), category: 'Rent', amount: 1200 });
+  assert.equal((await call('GET', '/expenses', S.ravi)).status, 403);
+  const month = (await ok('GET', '/finance/pnl', S.d)).months.at(-1);
+  // Collections: 2 × 2000 memberships + 1000 PT deposit. Shop: sale was returned. Salaries: Ravi 15000.
+  assert.equal(month.collections, 5000);
+  assert.equal(month.shop, 0);
+  assert.equal(month.expenses, 1200);
+  assert.equal(month.profit, 5000 - 1200 - 15000);
+  const a = await ok('GET', '/analytics', S.d);
+  assert.ok(a.kpis.every((k) => typeof k.formula === 'string' && k.formula.length > 10), 'every KPI states its formula');
+  assert.equal(a.kpis.find((k) => k.key === 'active').value, 3);
+  assert.equal(a.branches.length, 2);
+  assert.equal((await call('GET', '/analytics', S.tina)).status, 403);
+});
+
+test('27. equipment: members report faults, staff service them, costs become expenses', async () => {
+  const eq = await ok('POST', '/equipment-items', S.d, { name: 'Treadmill', status: 'ok', serviceEveryDays: 90 });
+  const dee = (await ok('PUT', `/members/${S.d1.id}/password`, S.d, { password: 'password-dee' }).catch(() => null));
+  assert.equal(dee, null, 'a member needs an email before a login can be set');
+  await ok('PUT', `/members/${S.d1.id}`, S.d, { email: 'dee1@delta.test' });
+  await ok('PUT', `/members/${S.d1.id}/password`, S.d, { password: 'password-dee' });
+  S.dee = await login('dee1@delta.test', 'password-dee');
+  assert.deepEqual(Object.keys((await ok('GET', '/equipment', S.dee))[0]).sort(), ['id', 'name', 'status'], 'members see only what they need to report a fault');
+  await ok('POST', `/equipment/${eq.id}/logs`, S.dee, { note: 'Belt slipping', kind: 'service', cost: 99999 });
+  const item = async () => (await ok('GET', '/equipment-items', S.d)).find((e) => e.id === eq.id);
+  assert.equal((await item()).status, 'needs_service', 'a member can only ever file a fault');
+  await ok('POST', `/equipment/${eq.id}/logs`, S.d, { kind: 'repair', cost: 800, note: 'New belt' });
+  assert.equal((await item()).status, 'ok');
+  assert.ok((await ok('GET', '/expenses', S.d)).some((e) => e.category === 'Equipment maintenance' && e.amount === 800));
+});
+
+test('28. member referrals earn points; points cannot go negative', async () => {
+  await ok('POST', `/public/gyms/${S.gymD.slug}/enquiry`, null, { name: 'Friend Of Dee', phone: '999', referredBy: S.d1.code });
+  const lead = (await ok('GET', '/leads', S.d))[0];
+  assert.equal(lead.source, 'Referral');
+  await ok('POST', `/leads/${lead.id}/convert`, S.d);
+  assert.equal((await ok('GET', '/points', S.dee)).balance, 100);
+  assert.equal((await call('POST', '/points', S.d, { memberId: S.d1.id, points: -500 })).status, 400);
+  await ok('POST', '/points', S.d, { memberId: S.d1.id, points: -40, reason: 'Protein bar' });
+  assert.equal((await ok('GET', '/points', S.dee)).balance, 60);
+  // Members also book their own classes and see only their own training.
+  const cls = (await ok('GET', '/classes', S.dee)).find((c) => c.name === 'HIIT');
+  assert.equal((await ok('POST', `/classes/${cls.id}/book`, S.dee)).status, 'booked');
+  assert.equal((await ok('GET', '/classes', S.dee)).find((c) => c.id === cls.id).myStatus, 'booked');
+  assert.equal((await ok('GET', '/pt/packages', S.dee)).length, 1);
+});
+
+test('29. door controller API: needs the gym device key; allows and refuses by the same rules as the desk', async () => {
+  const { key } = await ok('POST', '/gym/device-key', S.d);
+  const scan = (code, k = key) => call('POST', '/access/check', null, { code }, { 'x-device-key': k });
+  assert.equal((await scan(S.d1.code, 'wrong-key')).status, 401);
+  await db.q('DELETE FROM attendance WHERE member_id = $1', [S.d1.id]);
+  assert.deepEqual((await scan(S.d1.code)).body, { allow: true, name: 'Dee One', memberId: S.d1.code });
+  assert.equal((await ok('GET', `/attendance?memberId=${S.d1.id}`, S.d))[0].method, 'device');
+  await ok('PUT', `/members/${S.d1.id}`, S.d, { hold: 'frozen' });
+  assert.equal((await scan(S.d1.code)).body.allow, false);
+  assert.equal((await scan(S.m1.code)).body.allow, false, "another gym's card is not recognised");
+  assert.equal(JSON.stringify(await ok('GET', '/gym', S.d)).includes(key), false, 'the key is shown once and never stored in readable form');
+});
+
+test('30. gym directory lists only gyms that opted in', async () => {
+  assert.deepEqual(await ok('GET', '/public/gyms', null), []);
+  await ok('PUT', '/gym', S.d, { listed: true });
+  const list = await ok('GET', '/public/gyms?q=delta', null);
+  assert.deepEqual(list.map((g) => g.name), ['Delta Gym']);
+  assert.equal(list[0].fromPrice, 2000);
+  assert.deepEqual(Object.keys(list[0]).sort(), ['city', 'currency', 'fromPrice', 'logo', 'name', 'primaryColor', 'slug', 'tagline']);
+});
+
+test('31. the new tables are isolated between gyms too', async () => {
+  for (const path of ['/classes', '/pt/packages', '/pt/sessions', '/nutrition', '/expenses', '/coupons', '/equipment-items', '/products', '/sales', '/points', '/branches']) {
+    const mine = await call('GET', path, S.c);
+    const rows = Array.isArray(mine.body) ? mine.body : [];
+    assert.ok(mine.status === 402 || rows.every((r) => !JSON.stringify(r).includes('Dee') && r.name !== 'North'), `${path} leaked gym D data to gym C`);
+  }
+  const product = (await ok('GET', '/products', S.d))[0];
+  const expense = (await ok('GET', '/expenses', S.d))[0];
+  for (const [method, path, body] of [['PUT', `/expenses/${expense.id}`, { date: today(), category: 'x', amount: 1 }], ['DELETE', `/expenses/${expense.id}`], ['POST', '/sales', { items: [{ productId: product.id, qty: 1 }] }], ['POST', '/nutrition', { memberId: S.d1.id, title: 'x' }], ['POST', '/pt/packages', { memberId: S.d1.id, sessionsTotal: 1 }]]) {
+    const r = await call(method, path, S.a, body);
+    assert.ok([400, 402, 404].includes(r.status) || (method === 'DELETE' && r.status === 200), `${method} ${path} as gym A -> ${r.status}`);
+  }
+  assert.equal((await ok('GET', '/expenses', S.d)).length, 2, 'gym D expenses are untouched');
+});

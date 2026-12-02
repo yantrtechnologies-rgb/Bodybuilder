@@ -7,7 +7,26 @@ export const FEATURES = [
   { key: 'coaching', label: 'Workouts, daily logs and weight tracking' },
   { key: 'reports', label: 'Reports and CSV exports' },
   { key: 'bulk_import', label: 'Bulk member import' },
+  { key: 'classes', label: 'Classes and bookings' },
+  { key: 'pt', label: 'Personal training' },
+  { key: 'finance', label: 'Expenses and profit & loss' },
+  { key: 'marketing', label: 'Coupons, campaigns and loyalty points' },
+  { key: 'shop', label: 'Shop and inventory' },
+  { key: 'equipment', label: 'Equipment maintenance' },
+  { key: 'multi_branch', label: 'Multiple branches' },
 ];
+const PRO = ['leads', 'online_payments', 'coaching', 'reports', 'bulk_import', 'classes', 'pt', 'finance', 'marketing'];
+
+/** Brings plans created by an earlier version up to date with features added since. Runs once. */
+export async function upgrade(db) {
+  if (await db.one("SELECT 1 AS x FROM platform_settings WHERE key = 'featuresV2'")) return;
+  const all = FEATURES.map((f) => f.key);
+  for (const p of await db.q('SELECT id, code, features FROM saas_plans')) {
+    const want = p.code === 'premium' ? all : p.code === 'professional' ? PRO : null;
+    if (want) await db.q('UPDATE saas_plans SET features = $1 WHERE id = $2', [JSON.stringify([...new Set([...(p.features ?? []), ...want])]), p.id]);
+  }
+  await db.q("INSERT INTO platform_settings (key, value) VALUES ('featuresV2', 'done') ON CONFLICT (key) DO NOTHING");
+}
 
 /**
  * First boot only. Always creates the platform admin and the SaaS plans;
@@ -31,11 +50,12 @@ export async function seed(db) {
     const saas = {};
     for (const [i, [code, name, monthly, yearly, members, staff, features]] of [
       ['starter', 'Starter', 999, 9990, 150, 3, []],
-      ['professional', 'Professional', 2499, 24990, 600, 10, all],
+      ['professional', 'Professional', 2499, 24990, 600, 10, PRO],
       ['premium', 'Premium', 4999, 49990, null, null, all],
     ].entries()) {
       saas[code] = (await tx.one('INSERT INTO saas_plans (code, name, price_monthly, price_yearly, max_members, max_staff, features, sort) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id', [code, name, monthly, yearly, members, staff, JSON.stringify(features), i])).id;
     }
+    await tx.q("INSERT INTO platform_settings (key, value) VALUES ('featuresV2', 'done') ON CONFLICT (key) DO NOTHING");
     if (!withDemo) return;
 
     // Small deterministic generator so every fresh install gets the same sample data.
@@ -54,6 +74,7 @@ export async function seed(db) {
           'Strength floor, cardio zone, group classes and certified trainers under one roof.', 'Mon–Sat 5:30 am – 10:30 pm · Sun 7 am – 1 pm', color, prefix, plan, 'trial', ends, code, referredBy ?? null, randomToken(12),
           'Memberships are non-transferable. Fees once paid are refundable only as per the gym’s refund policy.', now()],
       );
+      await tx.q('INSERT INTO branches (gym_id, name, address) VALUES ($1, $2, $3)', [gym.id, 'Main branch', `12 MG Road, ${city}`]);
       const user = async (uname, email, role, memberId = null) => (await tx.one('INSERT INTO users (name, email, password_hash, salt, role, gym_id, member_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id', [uname, email, demoPw.hash, demoPw.salt, role, gym.id, memberId, now()])).id;
       await user(ownerName, ownerEmail, 'owner');
       const plans = [];
@@ -131,9 +152,9 @@ export async function seed(db) {
     const closeGym = async (g) => { await tx.q('UPDATE gyms SET member_seq = $1, invoice_seq = $2, receipt_seq = $3 WHERE id = $4', [seq.member, seq.invoice, seq.receipt, g.id]); seq = { member: 0, invoice: 0, receipt: 0 }; };
 
     // ---------- Gym 1: Iron Forge (paying, Professional) ----------
-    const a = await makeGym({ name: 'Iron Forge Fitness', slug: 'iron-forge', color: '#e9b949', tagline: 'Built rep by rep.', city: 'Bhubaneswar', prefix: 'IF', ownerName: 'Rahul Khanna', ownerEmail: 'owner@ironforge.demo', plan: saas.professional, status: 'active', ends: addDays(t, 21), code: 'IRONFORGE' });
+    const a = await makeGym({ name: 'Iron Forge Fitness', slug: 'iron-forge', color: '#e9b949', tagline: 'Built rep by rep.', city: 'Bhubaneswar', prefix: 'IF', ownerName: 'Rahul Khanna', ownerEmail: 'owner@ironforge.demo', plan: saas.premium, status: 'active', ends: addDays(t, 21), code: 'IRONFORGE' });
     await tx.q("UPDATE gyms SET subscription_status = 'active' WHERE id = $1", [a.gym.id]);
-    await tx.q("INSERT INTO saas_invoices (gym_id, plan_name, cycle, amount, period_start, period_end, method, paid_at) VALUES ($1, 'Professional', 'monthly', 2499, $2, $3, 'UPI', $4)", [a.gym.id, addDays(t, -9), addDays(t, 21), now()]);
+    await tx.q("INSERT INTO saas_invoices (gym_id, plan_name, cycle, amount, period_start, period_end, method, paid_at) VALUES ($1, 'Premium', 'monthly', 4999, $2, $3, 'UPI', $4)", [a.gym.id, addDays(t, -9), addDays(t, 21), now()]);
     await a.user('Meena Das', 'manager@ironforge.demo', 'manager');
     await a.user('Sunita Rao', 'desk@ironforge.demo', 'receptionist');
     const trainer = await a.user('Vikas Nair', 'trainer@ironforge.demo', 'trainer');
@@ -191,6 +212,25 @@ export async function seed(db) {
       await tx.q("INSERT INTO lead_activities (gym_id, lead_id, kind, note, by_name, at) VALUES ($1, $2, 'created', 'Lead added', 'Sunita Rao', $3)", [a.gym.id, lead.id, at]);
     }
 
+    // Sample data for the Phase 2 and 3 modules.
+    const G = a.gym.id;
+    await tx.q("UPDATE gyms SET listed = TRUE WHERE id = $1", [G]);
+    await tx.q("UPDATE users SET salary = CASE role WHEN 'manager' THEN 28000 WHEN 'receptionist' THEN 16000 WHEN 'trainer' THEN 22000 ELSE NULL END WHERE gym_id = $1", [G]);
+    for (const [day, cname, start, end, cap] of [[0, 'Morning HIIT', '06:30', '07:15', 12], [0, 'Evening Yoga', '18:30', '19:30', 15], [1, 'Zumba', '18:00', '19:00', 20], [1, 'Strength Basics', '07:00', '08:00', 10], [2, 'Morning HIIT', '06:30', '07:15', 12], [3, 'Spin Class', '19:00', '19:45', 8], [4, 'Evening Yoga', '18:30', '19:30', 15], [5, 'Zumba', '10:00', '11:00', 20]]) {
+      await tx.q("INSERT INTO class_sessions (gym_id, name, instructor_id, date, start_time, end_time, capacity, location) VALUES ($1, $2, $3, $4, $5, $6, $7, 'Studio 1')", [G, cname, trainer, addDays(t, day), start, end, cap]);
+    }
+    for (const [ago, category, amount, vendor] of [[2, 'Rent', 45000, 'Landlord'], [5, 'Electricity', 9200, 'TPCODL'], [9, 'Cleaning', 3500, 'CleanCo'], [12, 'Marketing', 6000, 'Instagram ads'], [33, 'Rent', 45000, 'Landlord'], [36, 'Electricity', 8700, 'TPCODL'], [40, 'Repairs', 2400, 'FitServ']]) {
+      await tx.q("INSERT INTO expenses (gym_id, date, category, amount, vendor, method, created_by) VALUES ($1, $2, $3, $4, $5, 'Bank transfer', 'Sample data')", [G, addDays(t, -ago), category, amount, vendor]);
+    }
+    for (const [pname, category, cost, price, stock, low] of [['Whey Protein 1 kg', 'Supplements', 1900, 2499, 14, 5], ['Protein Bar', 'Supplements', 55, 90, 3, 10], ['Shaker Bottle', 'Accessories', 120, 249, 22, 5], ['Gym Towel', 'Merchandise', 90, 199, 18, 5], ['Water 1 L', 'Beverages', 12, 20, 60, 20], ['Lifting Straps', 'Accessories', 150, 349, 7, 4]]) {
+      await tx.q('INSERT INTO products (gym_id, name, category, cost, price, stock, low_stock_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', [G, pname, category, cost, price, stock, low]);
+    }
+    for (const [ename, code2, brand, status, every, last] of [['Treadmill 1', 'EQ-001', 'Cosco', 'ok', 90, 20], ['Treadmill 2', 'EQ-002', 'Cosco', 'needs_service', 90, 120], ['Spin Bike 3', 'EQ-007', 'Powermax', 'ok', 60, 75], ['Cable Crossover', 'EQ-011', 'Jerai', 'ok', 180, 40], ['Leg Press', 'EQ-014', 'Jerai', 'out_of_order', 180, 200]]) {
+      const eq = await tx.one('INSERT INTO equipment (gym_id, name, asset_code, brand, purchase_date, warranty_until, status, service_every_days, last_service) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id', [G, ename, code2, brand, addDays(t, -500), addDays(t, 230), status, every, addDays(t, -last)]);
+      if (status !== 'ok') await tx.q("INSERT INTO maintenance_logs (gym_id, equipment_id, date, kind, note, by_name) VALUES ($1, $2, $3, 'fault', $4, 'Sunita Rao')", [G, eq.id, addDays(t, -2), status === 'out_of_order' ? 'Seat rail jammed' : 'Belt slipping at higher speeds']);
+    }
+    await tx.q("INSERT INTO coupons (gym_id, code, kind, value, valid_to, max_uses) VALUES ($1, 'NEWYEAR20', 'percent', 20, $2, 50), ($1, 'FLAT500', 'flat', 500, NULL, NULL)", [G, addDays(t, 45)]);
+
     // ---------- Gym 2: ZenFlow (on trial, referred by Iron Forge) ----------
     const b = await makeGym({ name: 'ZenFlow Yoga Studio', slug: 'zenflow', color: '#3ecf8e', tagline: 'Breathe. Move. Be.', city: 'Cuttack', prefix: 'ZF', ownerName: 'Aparna Mishra', ownerEmail: 'owner@zenflow.demo', plan: saas.professional, status: 'active', ends: addDays(t, 9), code: 'ZENFLOW1', referredBy: a.gym.id });
     await tx.q('INSERT INTO referral_rewards (referrer_gym_id, referred_gym_id, reward_days, created_at) VALUES ($1, $2, 30, $3)', [a.gym.id, b.gym.id, now()]);
@@ -199,6 +239,7 @@ export async function seed(db) {
       ['Gita Sahoo', 'Female', 0, 3, 0.5, 'General fitness', 63, 60, 158, 0], ['Rakesh Jena', 'Male', 0, -4, 0.4, 'Back pain relief', 82, 78, 174, 0], ['Anu Tripathy', 'Female', 3, 200, 0.8, 'Flexibility', 55, 55, 163, 0],
     ].entries()) await addMember(b.gym, b.plans, i + 10, p, null);
     await closeGym(b.gym);
+    await tx.q('UPDATE members SET branch_id = (SELECT MIN(br.id) FROM branches br WHERE br.gym_id = members.gym_id) WHERE branch_id IS NULL');
   });
 
   console.log(`[seed] Created platform admin ${adminEmail}${withDemo ? ' and two sample gyms' : ''}.`);

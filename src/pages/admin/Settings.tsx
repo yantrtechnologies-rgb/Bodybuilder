@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Copy, Eye, EyeOff, KeyRound, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { api } from '../../lib/api';
 import { applyBrand, useApi, useAuth, useMeta, useToast } from '../../lib/ctx';
-import type { GymSettings, Plan, Staff } from '../../lib/types';
+import type { Branch, GymSettings, Plan, Staff } from '../../lib/types';
+import Resource from '../../components/Resource';
+import { fmtTime } from '../../lib/utils';
 import { ROLE_LABEL, durationText, fileToAvatar, fmtDate } from '../../lib/utils';
 import { Badge, Button, Confirm, ErrorNote, Field, Loading, Modal, PageHeader, Segmented } from '../../components/ui';
 import PasswordForm, { TwoStepCard } from '../../components/PasswordForm';
 
-type Tab = 'gym' | 'plans' | 'team' | 'rules' | 'subscription' | 'account';
+type Tab = 'gym' | 'plans' | 'team' | 'branches' | 'rules' | 'subscription' | 'account';
 const COLORS = ['#e9b949', '#ff6a2b', '#f25c5c', '#ec4899', '#a78bfa', '#5aa9ff', '#22d3ee', '#3ecf8e', '#a3e635'];
 const CATEGORIES = ['Membership', 'Trial', 'Personal training', 'Class pack', 'Student', 'Couple / family', 'Corporate', 'Day pass'];
 const OFFSETS = [-7, -3, -1, 0, 3, 7, 14];
@@ -23,13 +25,14 @@ export default function SettingsPage() {
       <PageHeader title="Settings" subtitle={`Signed in as ${user!.email} · ${ROLE_LABEL[user!.role]}`} />
       {owner && (
         <div className="mb-5"><Segmented<Tab> value={tab} onChange={setTab} options={[
-          { value: 'gym', label: 'Gym & branding' }, { value: 'plans', label: 'Plans' }, { value: 'team', label: 'Team' }, { value: 'rules', label: 'Rules & payments' },
+          { value: 'gym', label: 'Gym & branding' }, { value: 'plans', label: 'Plans' }, { value: 'team', label: 'Team' }, { value: 'branches', label: 'Branches' }, { value: 'rules', label: 'Rules & payments' },
           { value: 'subscription', label: 'Subscription' }, { value: 'account', label: 'Your account' },
         ]} /></div>
       )}
       {tab === 'account' && <div className="space-y-4"><section className="card p-5"><h2 className="mb-4 font-semibold">Change your password</h2><PasswordForm /></section><TwoStepCard /></div>}
       {owner && tab === 'plans' && <PlansTab />}
       {owner && tab === 'team' && <TeamTab />}
+      {owner && tab === 'branches' && <BranchesTab />}
       {owner && ['gym', 'rules', 'subscription'].includes(tab) && <GymTabs tab={tab} />}
     </>
   );
@@ -105,6 +108,7 @@ function GymTabs({ tab }: { tab: Tab }) {
         <h2 className="font-semibold">Your public page</h2>
         <p className="mb-3 text-xs text-muted">Share it on Instagram or WhatsApp. It shows your plans and collects enquiries straight into Leads.</p>
         <div className="flex gap-2"><input className="input" readOnly value={publicUrl} onFocus={(e) => e.target.select()} /><Button variant="outline" onClick={() => copy(publicUrl, 'Link')}><Copy size={15} /> Copy</Button><a className="btn btn-outline" href={publicUrl} target="_blank" rel="noreferrer">Open</a></div>
+        <label className="mt-4 flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--color-accent)]" checked={f.listed} onChange={(e) => set('listed', e.target.checked)} /><span><span className="font-medium">List my gym in the public gym directory</span><span className="block text-xs text-muted">People browsing the directory can find your page. Your members' app never shows other gyms either way. Saved with “Save changes”.</span></span></label>
       </section>
       <section className="card flex flex-wrap items-center justify-between gap-3 p-5">
         <div><h2 className="font-semibold">Your data</h2><p className="text-xs text-muted">Download everything this gym has stored — members, invoices, payments, attendance, leads — as one file.</p></div>
@@ -132,9 +136,12 @@ function GymTabs({ tab }: { tab: Tab }) {
           <span><span className="font-medium">Stop check-in when a payment is overdue</span><span className="block text-xs text-muted">Expired, frozen and suspended members are always refused. Owners and managers can override at the desk; every override is logged.</span></span>
         </label>
         <Field label="Create automatic renewal invoices this many days before expiry" hint="Only for members who have automatic renewal switched on" className="max-w-xs"><input className="input" type="number" min="0" max="30" value={f.renewDaysBefore} onChange={(e) => set('renewDaysBefore', Number(e.target.value))} /></Field>
+        <Field label="Loyalty points for a successful referral" hint="Given to a member when someone they referred joins. 0 switches it off." className="max-w-xs"><input className="input" type="number" min="0" value={f.referralPoints} onChange={(e) => set('referralPoints', Number(e.target.value))} /></Field>
         <Field label="Largest discount a manager can give (%)" hint="Receptionists cannot give discounts; you can give any amount" className="max-w-xs"><input className="input" type="number" min="0" max="100" value={f.maxStaffDiscount} onChange={(e) => set('maxStaffDiscount', Number(e.target.value))} /></Field>
         <Button type="submit">Save rules</Button>
       </form>
+
+      <DeviceKey set={g.deviceKeySet} onDone={reload} />
 
       <section className="card p-5">
         <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">Online payments — Razorpay</h2>{g.rzpConfigured ? <Badge tone={g.rzpWebhookConfigured ? 'ok' : 'warn'}>{g.rzpWebhookConfigured ? 'Connected' : 'Webhook secret missing'}</Badge> : <Badge>Not connected</Badge>}</div>
@@ -255,7 +262,9 @@ function TeamTab() {
   const toast = useToast();
   const { user } = useAuth();
   const { data, error, loading, reload } = useApi<Staff[]>('/staff');
-  const [draft, setDraft] = useState<{ id?: number; name: string; email: string; phone: string; role: string; password: string; active: boolean } | null>(null);
+  const [draft, setDraft] = useState<{ id?: number; name: string; email: string; phone: string; role: string; password: string; active: boolean; branchId: string; salary: string; shift: string } | null>(null);
+  const branches = useApi<Branch[]>('/branches');
+  const hours = useApi<{ id: number; name: string; date: string; checkIn: string | null; checkOut: string | null }[]>('/staff-attendance');
   const [removing, setRemoving] = useState<Staff | null>(null);
   const [link, setLink] = useState<{ name: string; url: string } | null>(null);
   const run = async (fn: () => Promise<unknown>, message: string, after?: () => void) => { try { await fn(); toast(message); reload(); after?.(); } catch (e) { toast((e as Error).message, 'bad'); } };
@@ -266,20 +275,20 @@ function TeamTab() {
     <section className="card">
       <div className="flex items-center justify-between gap-3 p-5">
         <div><h2 className="font-semibold">Team</h2><p className="text-xs text-muted">Managers run daily operations. Receptionists handle members, check-ins and payments. Trainers see only the members assigned to them.</p></div>
-        <Button size="sm" onClick={() => setDraft({ name: '', email: '', phone: '', role: 'receptionist', password: '', active: true })}><Plus size={14} /> Add staff</Button>
+        <Button size="sm" onClick={() => setDraft({ name: '', email: '', phone: '', role: 'receptionist', password: '', active: true, branchId: '', salary: '', shift: '' })}><Plus size={14} /> Add staff</Button>
       </div>
       {loading ? <Loading /> : (
         <ul className="divide-y divide-line border-t border-line">
           {(data ?? []).map((s) => (
             <li key={s.id} className="flex items-center gap-3 px-5 py-3">
-              <div className="min-w-0 flex-1"><p className="truncate font-medium">{s.name}{s.id === user!.id ? ' (you)' : ''}</p><p className="truncate text-xs text-muted">{s.email}</p></div>
+              <div className="min-w-0 flex-1"><p className="truncate font-medium">{s.name}{s.id === user!.id ? ' (you)' : ''}</p><p className="truncate text-xs text-muted">{[s.email, s.shift, s.branchId && branches.data?.find((b) => b.id === s.branchId)?.name].filter(Boolean).join(' · ')}</p></div>
               {s.active === false && <Badge tone="bad">Deactivated</Badge>}
               {s.mfa && <Badge tone="ok">2-step</Badge>}
               <Badge tone={s.role === 'owner' ? 'accent' : 'muted'}>{ROLE_LABEL[s.role]}</Badge>
               {s.role !== 'owner' && (
                 <div className="flex">
                   <button onClick={() => resetLink(s)} className="rounded-lg p-2 text-muted hover:bg-white/5 hover:text-ink" aria-label="Password reset link" title="Password reset link"><KeyRound size={15} /></button>
-                  <button onClick={() => setDraft({ id: s.id, name: s.name, email: s.email ?? '', phone: s.phone ?? '', role: s.role, password: '', active: s.active !== false })} className="rounded-lg p-2 text-muted hover:bg-white/5 hover:text-ink" aria-label="Edit"><Pencil size={15} /></button>
+                  <button onClick={() => setDraft({ id: s.id, name: s.name, email: s.email ?? '', phone: s.phone ?? '', role: s.role, password: '', active: s.active !== false, branchId: s.branchId ? String(s.branchId) : '', salary: s.salary != null ? String(s.salary) : '', shift: s.shift ?? '' })} className="rounded-lg p-2 text-muted hover:bg-white/5 hover:text-ink" aria-label="Edit"><Pencil size={15} /></button>
                   <button onClick={() => setRemoving(s)} className="rounded-lg p-2 text-muted hover:bg-white/5 hover:text-bad" aria-label="Remove"><Trash2 size={15} /></button>
                 </div>
               )}
@@ -295,18 +304,60 @@ function TeamTab() {
             <Field label="Role" className="col-span-2 sm:col-span-1"><select className="input" value={draft.role} onChange={(e) => setDraft({ ...draft, role: e.target.value })}><option value="manager">Manager</option><option value="receptionist">Receptionist</option><option value="trainer">Trainer</option></select></Field>
             <Field label="Email (their login)" className="col-span-2"><input className="input" type="email" required disabled={Boolean(draft.id)} value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></Field>
             <Field label="Phone"><input className="input" type="tel" value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} /></Field>
+            <Field label="Monthly salary" hint="Used for the profit estimate in Finance"><input className="input" type="number" min="0" value={draft.salary} onChange={(e) => setDraft({ ...draft, salary: e.target.value })} /></Field>
+            <Field label="Shift"><input className="input" value={draft.shift} onChange={(e) => setDraft({ ...draft, shift: e.target.value })} placeholder="e.g. 6 am – 2 pm, Mon–Sat" /></Field>
+            {(branches.data?.length ?? 0) > 1 && <Field label="Branch" hint="Staff tied to a branch only see that branch's members" className="col-span-2"><select className="input" value={draft.branchId} onChange={(e) => setDraft({ ...draft, branchId: e.target.value })}><option value="">All branches</option>{branches.data!.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>}
             <Field label={draft.id ? 'New password (optional)' : 'Password'} hint="At least 8 characters"><input className="input" type="text" minLength={8} required={!draft.id} value={draft.password} onChange={(e) => setDraft({ ...draft, password: e.target.value })} autoComplete="off" /></Field>
             {draft.id && <label className="col-span-2 flex items-center gap-3 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--color-accent)]" checked={draft.active} onChange={(e) => setDraft({ ...draft, active: e.target.checked })} /> Can sign in</label>}
             {draft.id && data?.find((x) => x.id === draft.id)?.mfa && <div className="col-span-2"><Button size="sm" variant="outline" onClick={() => run(() => api.put(`/staff/${draft.id}`, { resetMfa: true }), 'Two-step login reset', () => setDraft(null))}>Reset their two-step login (lost phone)</Button></div>}
           </form>
         )}
       </Modal>
+      {(hours.data?.length ?? 0) > 0 && (
+        <div className="border-t border-line p-5">
+          <h3 className="eyebrow mb-2">Staff attendance — last 30 days</h3>
+          <ul className="max-h-56 divide-y divide-line overflow-y-auto text-sm">{hours.data!.map((h) => <li key={h.id} className="flex justify-between gap-3 py-2"><span>{h.name} <span className="text-xs text-muted">· {fmtDate(h.date)}</span></span><span className="tabular-nums text-muted">{fmtTime(h.checkIn)}{h.checkOut ? ` – ${fmtTime(h.checkOut)}` : ' – still in'}</span></li>)}</ul>
+        </div>
+      )}
       <Modal open={Boolean(link)} onClose={() => setLink(null)} title={`Reset link for ${link?.name ?? ''}`} footer={<Button onClick={() => setLink(null)}>Done</Button>}>
         <p className="text-sm text-muted">Send this link to {link?.name} privately. It lets them choose a new password, works once and expires in 24 hours.</p>
         <div className="mt-4 flex gap-2"><input className="input" readOnly value={link?.url ?? ''} onFocus={(e) => e.target.select()} /><Button variant="outline" onClick={() => { navigator.clipboard?.writeText(link!.url); toast('Link copied'); }}>Copy</Button></div>
       </Modal>
       <Confirm open={Boolean(removing)} onClose={() => setRemoving(null)} title={`Remove ${removing?.name ?? ''}?`} confirmLabel="Remove" message="Their login is deleted immediately. Members assigned to them become unassigned."
         onConfirm={() => run(() => api.del(`/staff/${removing!.id}`), 'Staff removed').finally(() => setRemoving(null))} />
+    </section>
+  );
+}
+
+function BranchesTab() {
+  const { has } = useAuth();
+  return (
+    <Resource<Branch> path="/branches" noun="Branch" emptyText="Add your locations."
+      header={() => <p className="text-sm text-muted">{has('multi_branch') ? 'Each member belongs to a branch and can check in at any of them. Staff can be tied to one branch under Team.' : 'Your plan includes one branch. Upgrade your subscription to add more.'}</p>}
+      columns={[
+        { label: 'Branch', render: (b) => <><span className="font-medium">{b.name}</span>{!b.active && <> <Badge>Closed</Badge></>}</> },
+        { label: 'Address', render: (b) => <span className="text-muted">{b.address ?? '—'}</span> },
+        { label: 'Phone', render: (b) => <span className="text-muted">{b.phone ?? '—'}</span> },
+      ]}
+      fields={[{ key: 'name', label: 'Branch name', required: true, wide: true }, { key: 'address', label: 'Address', wide: true }, { key: 'phone', label: 'Phone' }, { key: 'active', label: 'Open', type: 'checkbox' }]} />
+  );
+}
+
+/** A key that lets a turnstile, door controller or card reader ask the server "may this card enter?". */
+function DeviceKey({ set, onDone }: { set: boolean; onDone: () => void }) {
+  const toast = useToast();
+  const [key, setKey] = useState('');
+  const create = async () => {
+    if (set && !window.confirm('Create a new key? Devices using the current key will stop working until you update them.')) return;
+    try { setKey((await api.post<{ key: string }>('/gym/device-key')).key); onDone(); } catch (e) { toast((e as Error).message, 'bad'); }
+  };
+  return (
+    <section className="card p-5">
+      <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">Turnstiles and card readers</h2><Badge tone={set ? 'ok' : 'muted'}>{set ? 'Key created' : 'Not set up'}</Badge></div>
+      <p className="mt-1 text-sm text-muted">For hardware that should open only for valid members. Your installer configures the device to send each scanned card to <span className="break-all font-mono text-xs text-ink">{location.origin}/api/access/check</span> with this key; the answer is allow or deny, using the same rules as the front desk.</p>
+      {key ? (
+        <div className="mt-3"><p className="mb-1.5 text-xs font-medium text-warn">Copy this now — it is shown only once.</p><div className="flex gap-2"><input className="input font-mono text-xs" readOnly value={key} onFocus={(e) => e.target.select()} /><Button variant="outline" onClick={() => { navigator.clipboard?.writeText(key); toast('Key copied'); }}><Copy size={15} /></Button></div></div>
+      ) : <Button variant="outline" className="mt-3" onClick={create}>{set ? 'Replace key' : 'Create device key'}</Button>}
     </section>
   );
 }

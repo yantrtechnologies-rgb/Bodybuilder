@@ -1,7 +1,7 @@
 export type Role = 'super_admin' | 'owner' | 'manager' | 'receptionist' | 'trainer' | 'member';
 export type StatusKey = 'prospect' | 'trial' | 'active' | 'expiring' | 'overdue' | 'expired' | 'frozen' | 'suspended' | 'cancelled';
 
-export interface User { id: number; name: string; email: string; role: Role; gymId: number | null; memberId: number | null; mfa: boolean }
+export interface User { id: number; name: string; email: string; role: Role; gymId: number | null; memberId: number | null; mfa: boolean; branchId: number | null }
 export interface GymBrand { id: number; name: string; slug: string; logo: string | null; primaryColor: string; currency: string; tagline: string | null }
 export interface Session { user: User; gym: GymBrand | null; perms: string[]; features: string[] }
 
@@ -17,11 +17,11 @@ export interface Member {
   id: number; code: string; qrToken: string; name: string; email: string | null; phone: string | null; gender: string | null; dob: string | null;
   address: string | null; emergencyContact: string | null; goal: string | null; notes?: string | null; healthNotes: string | null;
   height: number | null; goalWeight: number | null; avatar: string | null; trainerId: number | null; trainerName: string | null;
-  planId: number | null; planName: string | null; startDate: string | null; endDate: string | null; hold: string | null; autoRenew: boolean; joinedAt: string;
+  planId: number | null; planName: string | null; startDate: string | null; endDate: string | null; hold: string | null; autoRenew: boolean; branchId: number | null; branchName: string | null; joinedAt: string;
   lastVisit: string | null; visits: number; hasAccount: boolean; balance: number; nextDue: string | null; status: StatusKey; daysLeft: number | null;
 }
 
-export interface Staff { id: number; name: string; email?: string; phone?: string | null; role: Role; active?: boolean; mfa?: boolean }
+export interface Staff { id: number; name: string; email?: string; phone?: string | null; role: Role; active?: boolean; mfa?: boolean; branchId?: number | null; salary?: number | null; shift?: string | null }
 
 export interface Attendance { id: number; memberId: number; memberName: string; memberCode: string; date: string; checkIn: string | null; checkOut: string | null; method: string }
 
@@ -57,7 +57,7 @@ export interface Exercise { name: string; sets: number | null; reps: string | nu
 export interface Workout { id: number; title: string; level: string | null; focus: string | null; days: string | null; notes: string | null; exercises: Exercise[]; memberId: number | null; memberName: string | null }
 
 export interface GymSettings extends GymBrand {
-  checkinToken?: string; onlinePayments: boolean; emailConfigured: boolean; renewDaysBefore: number;
+  checkinToken?: string; onlinePayments: boolean; emailConfigured: boolean; renewDaysBefore: number; listed: boolean; referralPoints: number; deviceKeySet: boolean;
   businessName: string | null; ownerName: string | null; email: string | null; phone: string | null; address: string | null; city: string | null; gstin: string | null;
   about: string | null; hours: string | null; terms: string | null; memberPrefix: string; reminderOffsets: number[]; blockOverdueCheckin: boolean; maxStaffDiscount: number;
   rzpKeyId: string | null; rzpConfigured: boolean; rzpWebhookConfigured: boolean;
@@ -65,3 +65,5 @@ export interface GymSettings extends GymBrand {
   usage: { members: number; staff: number };
   referral: { code: string; rewardDays: number; referred: { name: string; createdAt: string; status: string; rewardDays: number }[] };
 }
+
+export interface Branch { id: number; name: string; address: string | null; phone: string | null; active: boolean }
