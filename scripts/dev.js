@@ -10,7 +10,7 @@ const apiPort = process.env.API_PORT || '5000';
 const run = (args, env) => spawn(process.execPath, args, { cwd: root, stdio: 'inherit', env: { ...process.env, ...env } });
 
 const procs = [
-  run(['--watch', 'server/src/server.js'], { PORT: apiPort }),
+  run(['--watch-path=server/src', 'server/src/server.js'], { PORT: apiPort }),
   run(['node_modules/vite/bin/vite.js', '--port', webPort, '--strictPort'], { API_PORT: apiPort }),
 ];
 const stop = () => procs.forEach((p) => p.kill());
