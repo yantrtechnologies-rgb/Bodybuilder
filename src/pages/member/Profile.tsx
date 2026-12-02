@@ -1,0 +1,82 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Camera, LogOut } from 'lucide-react';
+import { api } from '../../lib/api';
+import { useApi, useAuth, useToast } from '../../lib/ctx';
+import type { Member } from '../../lib/types';
+import { fileToAvatar, fmtDate } from '../../lib/utils';
+import { Avatar, Button, ErrorNote, Field, Loading, PageHeader } from '../../components/ui';
+import { GOALS } from '../../components/MemberForm';
+import PasswordForm from '../../components/PasswordForm';
+
+export default function MemberProfile() {
+  const { user, logout } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const { data: m, error, reload } = useApi<Member>(`/members/${user!.memberId}`);
+  const file = useRef<HTMLInputElement>(null);
+  const [f, setF] = useState({ phone: '', address: '', emergencyContact: '', goal: '', height: '', goalWeight: '' });
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (m) setF({ phone: m.phone ?? '', address: m.address ?? '', emergencyContact: m.emergencyContact ?? '', goal: m.goal ?? '', height: m.height?.toString() ?? '', goalWeight: m.goalWeight?.toString() ?? '' });
+  }, [m]);
+
+  const save = async (body: Record<string, unknown>, message: string) => {
+    setBusy(true);
+    try { await api.put(`/members/${user!.memberId}`, body); toast(message); reload(); } catch (e) { toast((e as Error).message, 'bad'); } finally { setBusy(false); }
+  };
+  const pick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const chosen = e.target.files?.[0];
+    e.target.value = '';
+    if (!chosen) return;
+    try { await save({ avatar: await fileToAvatar(chosen) }, 'Photo updated'); } catch (err) { toast((err as Error).message, 'bad'); }
+  };
+  const set = (key: keyof typeof f) => (e: { target: { value: string } }) => setF((prev) => ({ ...prev, [key]: e.target.value }));
+
+  if (error) return <ErrorNote message={error} onRetry={reload} />;
+  if (!m) return <Loading />;
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4">
+      <PageHeader title="Profile" />
+
+      <section className="card flex items-center gap-4 p-5">
+        <button onClick={() => file.current?.click()} className="relative shrink-0" aria-label="Change profile photo">
+          <Avatar name={m.name} src={m.avatar} size={76} />
+          <span className="absolute -bottom-1 -right-1 rounded-full border-2 border-surface bg-accent p-1.5 text-[var(--color-on-accent)]"><Camera size={13} /></span>
+        </button>
+        <input ref={file} type="file" accept="image/*" hidden onChange={pick} />
+        <div className="min-w-0">
+          <h2 className="display truncate text-xl">{m.name}</h2>
+          <p className="truncate text-sm text-muted">{m.email}</p>
+          <p className="mt-1 text-xs text-muted">{m.code} · member since {fmtDate(m.joinedAt)}</p>
+          {m.avatar && <button onClick={() => save({ avatar: null }, 'Photo removed')} className="mt-1 text-xs font-medium text-muted underline underline-offset-2 hover:text-ink">Remove photo</button>}
+        </div>
+      </section>
+
+      <section className="card p-5">
+        <h2 className="mb-4 font-semibold">Your details</h2>
+        <form className="grid grid-cols-2 gap-4" onSubmit={(e) => { e.preventDefault(); save(f, 'Profile saved'); }}>
+          <Field label="Phone" className="col-span-2 sm:col-span-1"><input className="input" type="tel" value={f.phone} onChange={set('phone')} /></Field>
+          <Field label="Goal" className="col-span-2 sm:col-span-1">
+            <select className="input" value={f.goal} onChange={set('goal')}><option value="">—</option>{GOALS.map((g) => <option key={g}>{g}</option>)}</select>
+          </Field>
+          <Field label="Height (cm)"><input className="input" type="number" min="50" max="260" inputMode="decimal" value={f.height} onChange={set('height')} /></Field>
+          <Field label="Goal weight (kg)"><input className="input" type="number" min="20" max="400" step="0.1" inputMode="decimal" value={f.goalWeight} onChange={set('goalWeight')} /></Field>
+          <Field label="Address" className="col-span-2"><input className="input" value={f.address} onChange={set('address')} /></Field>
+          <Field label="Emergency contact" className="col-span-2"><input className="input" value={f.emergencyContact} onChange={set('emergencyContact')} placeholder="Name and phone" /></Field>
+          <div className="col-span-2"><Button type="submit" disabled={busy}>Save details</Button></div>
+        </form>
+        <p className="mt-4 text-xs text-muted">To change your name, email or membership, speak to the front desk.</p>
+      </section>
+
+      <section className="card p-5">
+        <h2 className="mb-4 font-semibold">Password</h2>
+        <PasswordForm />
+      </section>
+
+      <Button variant="danger" className="w-full" onClick={() => { logout(); navigate('/login'); }}><LogOut size={16} /> Sign out</Button>
+    </div>
+  );
+}

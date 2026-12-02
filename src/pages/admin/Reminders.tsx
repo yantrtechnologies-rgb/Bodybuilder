@@ -1,0 +1,74 @@
+import { useState } from 'react';
+import { BellRing, Megaphone, RefreshCw } from 'lucide-react';
+import { api } from '../../lib/api';
+import { useApi, useToast } from '../../lib/ctx';
+import type { Notice } from '../../lib/types';
+import { fmtDateTime } from '../../lib/utils';
+import { Badge, Button, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Segmented } from '../../components/ui';
+
+const KINDS: Record<string, [string, 'warn' | 'bad' | 'ok' | 'info' | 'accent' | 'muted']> = {
+  payment_reminder: ['Payment reminder', 'warn'], expiry_reminder: ['Expiry reminder', 'warn'], payment: ['Payment received', 'ok'],
+  invoice: ['Invoice', 'info'], welcome: ['Welcome', 'accent'], announcement: ['Announcement', 'accent'],
+};
+
+export default function Reminders() {
+  const toast = useToast();
+  const { data, error, loading, reload } = useApi<Notice[]>('/notifications');
+  const [filter, setFilter] = useState('all');
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ title: '', body: '' });
+  const [busy, setBusy] = useState(false);
+
+  const runNow = async () => {
+    setBusy(true);
+    try { const r = await api.post<{ created: number }>('/reminders/run'); toast(r.created ? `${r.created} new reminder${r.created > 1 ? 's' : ''} sent` : 'Everything is already up to date'); reload(); } catch (e) { toast((e as Error).message, 'bad'); } finally { setBusy(false); }
+  };
+  const announce = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try { const r = await api.post<{ sent: number }>('/announcements', f); toast(`Announcement sent to ${r.sent} members`); setOpen(false); setF({ title: '', body: '' }); reload(); } catch (err) { toast((err as Error).message, 'bad'); }
+  };
+
+  const rows = (data ?? []).filter((n) => filter === 'all' || (filter === 'reminders' ? n.kind.endsWith('_reminder') : n.kind === filter));
+  if (error) return <ErrorNote message={error} onRetry={reload} />;
+
+  return (
+    <>
+      <PageHeader title="Reminders" subtitle="Automatic payment and expiry reminders, receipts and announcements"
+        actions={<>
+          <Button variant="outline" onClick={runNow} disabled={busy}><RefreshCw size={16} /> Check now</Button>
+          <Button onClick={() => setOpen(true)}><Megaphone size={16} /> Announcement</Button>
+        </>} />
+
+      <div className="card mb-4 border-info/25 p-4 text-sm text-muted">
+        Reminders run automatically every hour and each one is sent only once. They are delivered <span className="text-ink">inside the member app</span>.
+        WhatsApp, SMS and email delivery are not connected yet — they need a provider account (WhatsApp Business API, an SMS gateway with DLT registration, or an email service). The schedule is set in Settings.
+      </div>
+
+      <div className="mb-4"><Segmented value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'reminders', label: 'Reminders' }, { value: 'payment', label: 'Receipts' }, { value: 'announcement', label: 'Announcements' }]} /></div>
+
+      {loading ? <Loading /> : rows.length === 0 ? <div className="card"><Empty icon={BellRing} title="Nothing here yet" text="Reminders appear as invoices fall due and memberships near expiry." /></div> : (
+        <ul className="card divide-y divide-line">
+          {rows.map((n) => {
+            const [label, tone] = KINDS[n.kind] ?? [n.kind, 'muted'];
+            return (
+              <li key={n.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 p-4">
+                <div className="min-w-0 flex-1 basis-56">
+                  <p className="text-sm font-medium">{n.memberName ?? 'Member'} <span className="font-normal text-muted">· {n.title}</span></p>
+                  <p className="mt-0.5 text-sm text-muted">{n.body}</p>
+                </div>
+                <div className="flex items-center gap-2"><Badge tone={tone}>{label}</Badge><span className="whitespace-nowrap text-xs text-muted">{fmtDateTime(n.createdAt)}{n.readAt ? ' · read' : ''}</span></div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <Modal open={open} onClose={() => setOpen(false)} title="Send an announcement" footer={<><Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" form="announce-form">Send to all members</Button></>}>
+        <form id="announce-form" onSubmit={announce} className="space-y-4">
+          <Field label="Title"><input className="input" required maxLength={80} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="e.g. Closed on Sunday for maintenance" /></Field>
+          <Field label="Message" hint="Shown on every member's home screen"><textarea className="input" rows={4} required maxLength={600} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} /></Field>
+        </form>
+      </Modal>
+    </>
+  );
+}
