@@ -7,6 +7,7 @@ import { fmtDate, fmtDateTime } from '../lib/utils';
 import { Badge, Button, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Segmented, Stat } from '../components/ui';
 import PasswordForm, { TwoStepCard } from '../components/PasswordForm';
 import WhatsAppCard from '../components/WhatsAppCard';
+import SmsCard from '../components/SmsCard';
 
 interface GymRow {
   id: number; name: string; slug: string; ownerName: string; email: string; phone: string | null; city: string | null; status: 'pending' | 'active' | 'suspended';
@@ -21,7 +22,7 @@ interface Overview {
 interface Settings { platformName: string; trialDays: number; graceDays: number; referralRewardDays: number; requireApproval: boolean }
 interface Audit { id: number; gymName: string | null; userName: string | null; action: string; detail: string | null; at: string }
 
-const FEATURES = [['leads', 'Sales CRM'], ['online_payments', 'Online payments'], ['coaching', 'Workouts, nutrition & progress'], ['reports', 'Reports & analytics'], ['bulk_import', 'Bulk import'], ['classes', 'Classes & bookings'], ['pt', 'Personal training'], ['finance', 'Expenses and profit & loss'], ['marketing', 'Coupons, campaigns & points'], ['shop', 'Shop & inventory'], ['equipment', 'Equipment maintenance'], ['multi_branch', 'Multiple branches'], ['whatsapp', 'WhatsApp reminders']];
+const FEATURES = [['leads', 'Sales CRM'], ['online_payments', 'Online payments'], ['coaching', 'Workouts, nutrition & progress'], ['reports', 'Reports & analytics'], ['bulk_import', 'Bulk import'], ['classes', 'Classes & bookings'], ['pt', 'Personal training'], ['finance', 'Expenses and profit & loss'], ['marketing', 'Coupons, campaigns & points'], ['shop', 'Shop & inventory'], ['equipment', 'Equipment maintenance'], ['multi_branch', 'Multiple branches'], ['whatsapp', 'WhatsApp reminders'], ['sms', 'SMS reminders']];
 const SUB_TONE = { trial: 'info', active: 'ok', grace: 'warn', locked: 'bad' } as const;
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 type Tab = 'gyms' | 'plans' | 'money' | 'settings' | 'audit';
@@ -131,6 +132,7 @@ export default function Platform() {
             <div className="sm:col-span-2"><Button type="submit">Save settings</Button></div>
           </form>
           <WhatsAppCard />
+          <SmsCard />
           <section className="card p-5"><h2 className="mb-4 font-semibold">Your password</h2><PasswordForm /></section>
           <TwoStepCard />
         </div>

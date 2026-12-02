@@ -36,7 +36,7 @@ On the sign-in page (local development only) there are one-tap buttons for each 
 npm test
 ```
 
-32 end-to-end API tests on a throwaway database. They cover onboarding and branding, cross-gym access attempts on every module, invoices, part payments, instalments, refunds, automatic renewal, role and branch limits, check-in rules, duplicate payment webhooks, reminders and email retry, WhatsApp delivery (consent, retries, signed receipts, STOP), password reset, two-step login, leads, classes (capacity, waiting list, clashes), personal training packages, shop stock, coupons, expenses and profit & loss, analytics, equipment, loyalty points, the door-controller API, the gym directory and subscription limits.
+33 end-to-end API tests on a throwaway database. They cover onboarding and branding, cross-gym access attempts on every module, invoices, part payments, instalments, refunds, automatic renewal, role and branch limits, check-in rules, duplicate payment webhooks, reminders and email retry, WhatsApp delivery (consent, retries, signed receipts, STOP), SMS delivery (consent, DLT templates, retries), password reset, two-step login, leads, classes (capacity, waiting list, clashes), personal training packages, shop stock, coupons, expenses and profit & loss, analytics, equipment, loyalty points, the door-controller API, the gym directory and subscription limits.
 
 ## Production
 
@@ -54,7 +54,7 @@ One Node process serves the API and the built web app on `PORT`; a `Dockerfile` 
 - **Billing** — assigning a plan creates a membership (with a price snapshot) and an invoice. Payments, part payments and refunds are separate ledger rows; "collected" on the dashboard is payments minus refunds.
 - **Online payments** — each gym connects its own Razorpay account. An invoice is marked paid only by Razorpay's signed webhook, and a repeated webhook cannot create a second payment.
 - **Billing schedules** — a plan can be paid in 2–12 monthly instalments (one invoice each). Members who opt in get their next term and invoice created automatically a few days before expiry.
-- **Reminders** — an hourly job creates payment and expiry reminders, each exactly once, delivered inside the member app and, when configured, by email and by WhatsApp (approved templates, to members who agreed) with retries.
+- **Reminders** — an hourly job creates payment and expiry reminders, each exactly once, delivered inside the member app and, when configured, by email, by WhatsApp and by SMS (fixed approved templates, to members who agreed) with retries.
 - **Accounts** — optional two-step login (authenticator app) for every account; forgotten passwords are reset with single-use links.
 - **Check-in** — front desk (search, membership ID, or card scan) or the member scanning the gym's entrance QR. Expired, frozen, suspended and (optionally) overdue members are refused; overrides are audited.
 - **Branding** — each gym's name, logo and colour are applied across its workspace, member app, invoices and public page.
@@ -66,7 +66,7 @@ React 19, TypeScript, Vite, Tailwind CSS 4, Recharts · Node.js, Express 5 · Po
 ```
 server/src/   schema.js · db.js · auth.js (roles) · lib.js (billing, reminders) · app.js (public, auth, platform)
               routes-gym.js (settings, staff, plans, members, invoices, payments) · routes-ops.js (attendance, leads, coaching, notifications)
-              routes-more.js (branches, classes, personal training, nutrition, expenses, shop, equipment, points, analytics) · mail.js · whatsapp.js · totp.js
+              routes-more.js (branches, classes, personal training, nutrition, expenses, shop, equipment, points, analytics) · mail.js · whatsapp.js · sms.js · totp.js
 server/test/  app.test.js
 src/          lib/ · components/ · pages/ (Landing, Login, Register, GymPublic, Platform, admin/*, member/*)
 docs/         STATUS.md · AWS.md · WHATSAPP.md

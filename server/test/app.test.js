@@ -14,6 +14,7 @@ const { seed } = await import('../src/seed.js');
 const { runReminders, runAutoRenewals } = await import('../src/lib.js');
 const { setMailer, deliverPending } = await import('../src/mail.js');
 const { setWhatsAppSender, deliverWhatsApp } = await import('../src/whatsapp.js');
+const { setSmsSender, deliverSms } = await import('../src/sms.js');
 const { codeAt } = await import('../src/totp.js');
 const { today, addDays } = await import('../src/dates.js');
 
@@ -590,4 +591,57 @@ test('32. WhatsApp: consent and plan required, sent once with retries, receipts 
   assert.deepEqual([sent.at(-1).template, sent.at(-1).to, sent.at(-1).lang], ['hello_world', '919876543210', 'en_US']);
   setWhatsAppSender(null);
   delete process.env.WHATSAPP_APP_SECRET; delete process.env.WHATSAPP_VERIFY_TOKEN;
+});
+
+test('33. SMS: consent, plan and a registered DLT template required, sent once with retries', async () => {
+  assert.deepEqual(await deliverSms(db), { sent: 0, failed: 0 }, 'not configured: nothing is attempted or faked');
+  const plan = (await ok('GET', '/plans', S.e)).find((p) => p.name === 'Monthly');
+  const yes = await ok('POST', '/members', S.e, { name: 'Sana Sms', phone: '98111 22233', smsOptIn: true });
+  const no = await ok('POST', '/members', S.e, { name: 'Nope Sms', phone: '9811122244' });
+  for (const m of [yes, no]) await ok('POST', `/members/${m.id}/memberships`, S.e, { planId: plan.id, amountPaid: 400, method: 'Cash' });
+
+  const sent = [];
+  let failing = true;
+  setSmsSender(async (m) => { if (failing && m.template === 'payment_received') throw new Error('throttled'); sent.push(m); return { id: `sms.${sent.length}` }; });
+  process.env.SMS_SENDER_ID = 'BDYBLD';
+  assert.deepEqual(await deliverSms(db), { sent: 0, failed: 0 }, 'Indian numbers: nothing goes out without DLT IDs');
+  Object.assign(process.env, { SMS_DLT_ENTITY_ID: '1101', SMS_DLT_TEMPLATE_WELCOME_MEMBER: '2001', SMS_DLT_TEMPLATE_PAYMENT_RECEIVED: '2002' });
+  assert.deepEqual(await deliverSms(db), { sent: 1, failed: 1 });
+  assert.deepEqual(sent[0], { to: '919811122233', template: 'welcome_member', text: 'Welcome to Epsilon Gym, Sana Sms! Your membership account has been created. See you at the gym. - Bodybuilder', entityId: '1101', templateId: '2001' });
+  failing = false;
+  assert.deepEqual(await deliverSms(db), { sent: 1, failed: 0 }, 'the failure is retried');
+  assert.match(sent[1].text, /^Hi Sana Sms, we have received your payment of Rs 400 at Epsilon Gym\. Your receipt number is RCP-\S+\. Thank you\. - Bodybuilder$/);
+  process.env.SMS_DLT_TEMPLATE_PAYMENT_REMINDER = '2003'; // a template registered later still goes out
+  assert.deepEqual(await deliverSms(db), { sent: 1, failed: 0 });
+  assert.match(sent[2].text, /^Hi Sana Sms, Rs 1,000 is due for Monthly on /);
+  assert.ok(sent.every((m) => /^[\x20-\x7E]+$/.test(m.text)), 'plain characters only');
+  assert.deepEqual(await deliverSms(db), { sent: 0, failed: 0 }, 'and nothing is sent twice');
+  const list = await ok('GET', '/notifications', S.e);
+  assert.ok(list.filter((n) => n.memberName === 'Nope Sms').every((n) => n.smsStatus === null), 'no consent: no SMS');
+  assert.equal(list.filter((n) => n.memberName === 'Sana Sms' && n.smsStatus === 'sent').length, 3);
+
+  // Consent withdrawn, or a plan without SMS: nothing goes out.
+  const open = (await ok('GET', `/invoices?memberId=${yes.id}`, S.e))[0];
+  await ok('PUT', `/members/${yes.id}`, S.e, { smsOptIn: false });
+  await ok('POST', `/invoices/${open.id}/payments`, S.e, { amount: 100, method: 'Cash' });
+  assert.deepEqual(await deliverSms(db), { sent: 0, failed: 0 });
+  await ok('PUT', `/members/${yes.id}`, S.e, { smsOptIn: true });
+  assert.equal((await ok('GET', '/gym', S.e)).smsConfigured, true);
+  const plans = await ok('GET', '/platform/plans', S.admin);
+  const gym = (await ok('GET', '/platform/gyms', S.admin)).find((g) => g.name === 'Epsilon Gym');
+  await ok('PUT', `/platform/gyms/${gym.id}`, S.admin, { saasPlanId: plans.find((p) => p.code === 'starter').id });
+  await ok('POST', `/invoices/${open.id}/payments`, S.e, { amount: 100, method: 'Cash' });
+  assert.deepEqual(await deliverSms(db), { sent: 0, failed: 0 });
+  assert.equal((await ok('GET', '/gym', S.e)).smsConfigured, false);
+
+  // Platform console: the texts to register, and a test message for the platform admin only.
+  const status = await ok('GET', '/platform/sms', S.admin);
+  assert.equal(status.templates.length, 5);
+  assert.deepEqual(status.templates.find((t) => t.name === 'welcome_member'), { name: 'welcome_member', dltText: 'Welcome to {#var#}, {#var#}! Your membership account has been created. See you at the gym. - Bodybuilder', idSet: true });
+  assert.equal((await call('POST', '/platform/sms/test', S.e, { to: '9876543210' })).status, 403);
+  assert.equal((await call('POST', '/platform/sms/test', S.admin, { to: '9876543210', template: 'payment_overdue' })).status, 400, 'no DLT ID for that template');
+  await ok('POST', '/platform/sms/test', S.admin, { to: '9876543210' });
+  assert.deepEqual([sent.at(-1).template, sent.at(-1).to], ['welcome_member', '919876543210']);
+  setSmsSender(null);
+  for (const k of Object.keys(process.env)) if (k.startsWith('SMS_')) delete process.env[k];
 });

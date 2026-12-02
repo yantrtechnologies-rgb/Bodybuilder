@@ -43,7 +43,7 @@ export default function Reminders() {
 
       <div className="card mb-4 border-info/25 p-4 text-sm text-muted">
         Reminders run automatically every hour and each one is sent only once. They are delivered <span className="text-ink">inside the member app</span>{gym.data?.emailConfigured ? <> and <span className="text-ink">by email</span> to members who have an email address</> : null}.
-        {gym.data?.whatsappConfigured ? <> Payment, receipt, expiry and welcome messages also go on <span className="text-ink">WhatsApp</span>{gym.data.whatsappSender ? ` from ${gym.data.whatsappSender}` : ''} to members who agreed to it.</> : ' WhatsApp is not connected on this platform yet.'}{gym.data?.emailConfigured ? '' : ' Email is not connected yet.'} SMS is not available. The schedule is set in Settings.
+        {gym.data?.whatsappConfigured ? <> Payment, receipt, expiry and welcome messages also go on <span className="text-ink">WhatsApp</span>{gym.data.whatsappSender ? ` from ${gym.data.whatsappSender}` : ''} to members who agreed to it.</> : ' WhatsApp is not connected on this platform yet.'}{gym.data?.emailConfigured ? '' : ' Email is not connected yet.'}{gym.data?.smsConfigured ? <> The same messages go by <span className="text-ink">SMS</span>{gym.data.smsSender ? ` from ${gym.data.smsSender}` : ''} to members who agreed to it.</> : ' SMS is not connected on this platform yet.'} The schedule is set in Settings.
       </div>
 
       <div className="mb-4"><Segmented value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'reminders', label: 'Reminders' }, { value: 'payment', label: 'Receipts' }, { value: 'announcement', label: 'Announcements' }]} /></div>
@@ -58,7 +58,7 @@ export default function Reminders() {
                   <p className="text-sm font-medium">{n.memberName ?? 'Member'} <span className="font-normal text-muted">· {n.title}</span></p>
                   <p className="mt-0.5 text-sm text-muted">{n.body}</p>
                 </div>
-                <div className="flex items-center gap-2"><Badge tone={tone}>{label}</Badge><span className="whitespace-nowrap text-xs text-muted">{fmtDateTime(n.createdAt)}{n.readAt ? ' · read' : ''}</span>{n.emailStatus && <span title={n.emailError ?? undefined}><Badge tone={n.emailStatus === 'sent' ? 'ok' : n.emailStatus === 'failed' ? 'bad' : 'muted'}>Email {n.emailStatus}</Badge></span>}{n.waStatus && <span title={n.waError ?? undefined}><Badge tone={['sent', 'delivered', 'read'].includes(n.waStatus) ? 'ok' : n.waStatus === 'failed' ? 'bad' : 'muted'}>WhatsApp {n.waStatus}</Badge></span>}</div>
+                <div className="flex items-center gap-2"><Badge tone={tone}>{label}</Badge><span className="whitespace-nowrap text-xs text-muted">{fmtDateTime(n.createdAt)}{n.readAt ? ' · read' : ''}</span>{n.emailStatus && <span title={n.emailError ?? undefined}><Badge tone={n.emailStatus === 'sent' ? 'ok' : n.emailStatus === 'failed' ? 'bad' : 'muted'}>Email {n.emailStatus}</Badge></span>}{n.waStatus && <span title={n.waError ?? undefined}><Badge tone={['sent', 'delivered', 'read'].includes(n.waStatus) ? 'ok' : n.waStatus === 'failed' ? 'bad' : 'muted'}>WhatsApp {n.waStatus}</Badge></span>}{n.smsStatus && <span title={n.smsError ?? undefined}><Badge tone={n.smsStatus === 'sent' ? 'ok' : n.smsStatus === 'failed' ? 'bad' : 'muted'}>SMS {n.smsStatus}</Badge></span>}</div>
               </li>
             );
           })}

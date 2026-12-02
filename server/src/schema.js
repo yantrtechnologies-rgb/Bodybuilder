@@ -354,6 +354,8 @@ ALTER TABLE invoices ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'member
 -- WhatsApp: consent per member, the approved template each notification maps to, and Meta's message id for receipts.
 ALTER TABLE members ADD COLUMN IF NOT EXISTS whatsapp_opt_in BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS whatsapp_opt_in_at TEXT;               -- only messages created after this are sent
+ALTER TABLE members ADD COLUMN IF NOT EXISTS sms_opt_in BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS sms_opt_in_at TEXT;                    -- SMS uses the same templates as WhatsApp (wa_template)
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS wa_template TEXT;
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS wa_params TEXT;                  -- JSON array
 ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS provider_id TEXT;                   -- email | whatsapp; status also delivered | read | cancelled

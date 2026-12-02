@@ -4,12 +4,13 @@ import { seed, upgrade } from './seed.js';
 import { runReminders, runAutoRenewals } from './lib.js';
 import { deliverPending } from './mail.js';
 import { deliverWhatsApp } from './whatsapp.js';
+import { deliverSms } from './sms.js';
 
 const db = await createDb();
 await seed(db);
 await upgrade(db);
 
-// Hourly jobs: renewal invoices, then reminders, then email and WhatsApp copies. Each is idempotent, so overlapping runs are harmless.
+// Hourly jobs: renewal invoices, then reminders, then email, WhatsApp and SMS copies. Each is idempotent, so overlapping runs are harmless.
 // A short lease in the database means that with several instances running, only one does each run.
 const claim = async (name, ms) => Boolean(await db.one(
   'INSERT INTO job_locks (name, until) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET until = EXCLUDED.until WHERE job_locks.until < $3 RETURNING name',
@@ -23,7 +24,8 @@ const remind = async () => {
     const created = await runReminders(db);
     const mail = await deliverPending(db);
     const wa = await deliverWhatsApp(db);
-    if (renewed || created || mail.sent || mail.failed || wa.sent || wa.failed) console.log(`[jobs] renewals ${renewed}, reminders ${created}, emails sent ${mail.sent}, failed ${mail.failed}, WhatsApp sent ${wa.sent}, failed ${wa.failed}`);
+    const sms = await deliverSms(db);
+    if (renewed || created || mail.sent || mail.failed || wa.sent || wa.failed || sms.sent || sms.failed) console.log(`[jobs] renewals ${renewed}, reminders ${created}, emails sent ${mail.sent}, failed ${mail.failed}, WhatsApp sent ${wa.sent}, failed ${wa.failed}, SMS sent ${sms.sent}, failed ${sms.failed}`);
   } catch (err) {
     console.error('[jobs]', err.message);
   }

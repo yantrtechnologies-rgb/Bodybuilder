@@ -3,14 +3,15 @@ import { today, now, addDays } from './dates.js';
 import { createResetToken } from './app.js';
 import { emailConfigured } from './mail.js';
 import { whatsappConfigured, whatsappSender } from './whatsapp.js';
+import { smsConfigured, smsSender } from './sms.js';
 import {
   fail, str, num, money, toId, dateOr, toEmail, toPassword, toColor, toImage,
   requirePerm, requireRole, requireFeature, audit, notify, MEMBER_SELECT, decorate, getMember,
   createMembership, recordPayment, refundPayment, platformSettings, findCoupon,
 } from './lib.js';
 
-const MEMBER_FIELDS = ['name', 'email', 'phone', 'gender', 'dob', 'address', 'emergencyContact', 'goal', 'notes', 'healthNotes', 'height', 'goalWeight', 'avatar', 'trainerId', 'startDate', 'endDate', 'joinedAt', 'hold', 'autoRenew', 'branchId', 'whatsappOptIn'];
-const SELF_FIELDS = ['whatsappOptIn', 'phone', 'address', 'emergencyContact', 'goal', 'height', 'goalWeight', 'avatar'];
+const MEMBER_FIELDS = ['name', 'email', 'phone', 'gender', 'dob', 'address', 'emergencyContact', 'goal', 'notes', 'healthNotes', 'height', 'goalWeight', 'avatar', 'trainerId', 'startDate', 'endDate', 'joinedAt', 'hold', 'autoRenew', 'branchId', 'whatsappOptIn', 'smsOptIn'];
+const SELF_FIELDS = ['whatsappOptIn', 'smsOptIn', 'phone', 'address', 'emergencyContact', 'goal', 'height', 'goalWeight', 'avatar'];
 const snake = (k) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 
 export default function gymRoutes(api, db) {
@@ -20,7 +21,8 @@ export default function gymRoutes(api, db) {
   api.get('/gym', async (req, res) => {
     const g = req.gym;
     const base = { id: g.id, name: g.name, slug: g.slug, logo: g.logo, primaryColor: g.primaryColor, currency: g.currency, tagline: g.tagline, checkinToken: can(req.user.role, 'attendance') ? g.checkinToken : undefined, onlinePayments: Boolean(g.rzpKeyId) && req.features.includes('online_payments'), emailConfigured: emailConfigured(),
-      whatsappConfigured: whatsappConfigured() && req.features.includes('whatsapp'), whatsappSender: whatsappSender() };
+      whatsappConfigured: whatsappConfigured() && req.features.includes('whatsapp'), whatsappSender: whatsappSender(),
+      smsConfigured: smsConfigured() && req.features.includes('sms'), smsSender: smsSender() };
     if (req.user.role !== 'owner') return res.json(base);
     const settings = await platformSettings(db);
     res.json({
@@ -218,6 +220,7 @@ export default function gymRoutes(api, db) {
       else if (key === 'hold') out.hold = ['frozen', 'suspended', 'cancelled'].includes(v) ? v : null;
       else if (key === 'autoRenew') out.autoRenew = Boolean(v);
       else if (key === 'whatsappOptIn') out.whatsappOptIn = v === true || v === 'true';
+      else if (key === 'smsOptIn') out.smsOptIn = v === true || v === 'true';
       else if (key === 'avatar') out.avatar = toImage(v);
       else out[key] = str(v, key === 'notes' || key === 'healthNotes' ? 2000 : 300);
     }
@@ -244,6 +247,7 @@ export default function gymRoutes(api, db) {
     const m = await memberInput(req, req.body ?? {}, MEMBER_FIELDS.filter((f) => f !== 'hold' && f !== 'autoRenew'));
     if (!m.name) fail(400, 'Name is required');
     if (m.whatsappOptIn) m.whatsappOptInAt = now();
+    if (m.smsOptIn) m.smsOptInAt = now();
     if (m.phone && req.body?.allowDuplicate !== true) {
       const dup = await db.one('SELECT name, code FROM members WHERE gym_id = $1 AND phone = $2', [req.gymId, m.phone]);
       if (dup) fail(409, `${dup.name} (${dup.code}) already has this phone number.`);
@@ -255,6 +259,7 @@ export default function gymRoutes(api, db) {
     });
     await audit(db, req, 'member.created', m.name);
     if (m.whatsappOptIn) await audit(db, req, 'member.whatsapp_opt_in', `${m.name}: consent recorded by ${req.user.name}`);
+    if (m.smsOptIn) await audit(db, req, 'member.sms_opt_in', `${m.name}: consent recorded by ${req.user.name}`);
     res.status(201).json(await getMember(db, req, id));
   });
 
@@ -286,6 +291,8 @@ export default function gymRoutes(api, db) {
     const m = await memberInput(req, req.body ?? {}, staff ? MEMBER_FIELDS : SELF_FIELDS, id);
     const consentChanged = 'whatsappOptIn' in m && m.whatsappOptIn !== before.whatsappOptIn;
     if (consentChanged) m.whatsappOptInAt = m.whatsappOptIn ? now() : null;
+    const smsChanged = 'smsOptIn' in m && m.smsOptIn !== before.smsOptIn;
+    if (smsChanged) m.smsOptInAt = m.smsOptIn ? now() : null;
     const keys = Object.keys(m);
     await db.tx(async (tx) => {
       if (keys.length) await tx.q(`UPDATE members SET ${keys.map((k, i) => `${snake(k)} = $${i + 1}`).join(', ')} WHERE id = $${keys.length + 1} AND gym_id = $${keys.length + 2}`, [...keys.map((k) => m[k]), id, req.gymId]);
@@ -298,6 +305,7 @@ export default function gymRoutes(api, db) {
       if (m.name) await tx.q('UPDATE users SET name = $1 WHERE member_id = $2', [m.name, id]);
     });
     if (consentChanged) await audit(db, req, m.whatsappOptIn ? 'member.whatsapp_opt_in' : 'member.whatsapp_opt_out', `${before.name}: ${staff ? `recorded by ${req.user.name}` : 'changed by the member'}`);
+    if (smsChanged) await audit(db, req, m.smsOptIn ? 'member.sms_opt_in' : 'member.sms_opt_out', `${before.name}: ${staff ? `recorded by ${req.user.name}` : 'changed by the member'}`);
     if ('hold' in m && m.hold !== before.hold) await audit(db, req, 'member.status_changed', `${before.name}: ${m.hold ?? 'hold removed'}`);
     res.json(forViewer(req, await getMember(db, req, id)));
   });

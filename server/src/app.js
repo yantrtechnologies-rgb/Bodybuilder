@@ -7,6 +7,7 @@ import { hashPassword, verifyPassword, signToken, readToken, randomToken, encryp
 import { newSecret, verifyCode, otpauthUrl } from './totp.js';
 import { emailConfigured, sendEmail } from './mail.js';
 import { whatsappConfigured, whatsappSender, sendTemplate, toWaNumber, validSignature, handleWebhook, TEMPLATES } from './whatsapp.js';
+import { smsConfigured, smsSender, smsTemplates, smsReady, sendSms, renderSms, SMS_TEMPLATES } from './sms.js';
 import { today, now, addDays } from './dates.js';
 import {
   HttpError, fail, str, num, money, toId, dateOr, toEmail, toPassword, toColor, toImage, slugify,
@@ -450,6 +451,29 @@ export function createApp(db) {
     try {
       const sent = await sendTemplate({ to, template, params, lang: str(req.body?.lang, 10) ?? (template === 'hello_world' ? 'en_US' : process.env.WHATSAPP_LANG || 'en') });
       await audit(db, req, 'platform.whatsapp_test', `${template} to …${to.slice(-4)}`);
+      res.json({ accepted: true, id: sent?.id ?? null });
+    } catch (err) {
+      fail(502, err.message);
+    }
+  });
+
+  // SMS connection: what is configured, the texts to register on the DLT portal, and a one-off test message.
+  platform.get('/sms', async (req, res) => {
+    const counts = await db.q("SELECT status, COUNT(*)::int AS n FROM deliveries WHERE channel = 'sms' GROUP BY status");
+    res.json({
+      configured: smsConfigured(), sender: smsSender(), entityIdSet: Boolean((process.env.SMS_DLT_ENTITY_ID || '').trim()),
+      templates: smsTemplates(), counts: Object.fromEntries(counts.map((c) => [c.status, c.n])),
+    });
+  });
+  platform.post('/sms/test', async (req, res) => {
+    if (!smsConfigured()) fail(400, 'SMS is not configured on this server yet.');
+    const to = toWaNumber(req.body?.to, process.env.SMS_DEFAULT_COUNTRY || '91') ?? fail(400, 'Enter a mobile number');
+    const template = SMS_TEMPLATES.includes(req.body?.template) ? req.body.template : 'welcome_member';
+    if (!smsReady(template, to)) fail(400, `Set the DLT entity ID and the DLT template ID for ${template} first.`);
+    try {
+      // Sample values only; the wording is the registered template.
+      const sent = await sendSms({ to, template, text: renderSms(template, template === 'welcome_member' ? ['Bodybuilder', 'Test'] : ['Test', 'Rs 100', 'Bodybuilder', '1 Jan 2027']) });
+      await audit(db, req, 'platform.sms_test', `${template} to …${to.slice(-4)}`);
       res.json({ accepted: true, id: sent?.id ?? null });
     } catch (err) {
       fail(502, err.message);
