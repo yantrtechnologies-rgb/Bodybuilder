@@ -1,0 +1,219 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Bodybuilder on one small server: the app, PostgreSQL and HTTPS (Caddy, Let's Encrypt) on a single EC2
+  instance with a fixed public address. The cheapest layout that fits the AWS free plan credits.
+  Steps and what to do afterwards: docs/AWS.md.
+
+Parameters:
+  DomainName:
+    Type: String
+    Default: bodybuilder.xolnet.in
+    Description: Address the app is served on. Point an A record for it at the PublicIp output.
+  AdminEmail:
+    Type: String
+    Description: Email of the platform admin account created on first start.
+  RepoUrl:
+    Type: String
+    Default: https://github.com/yantrtechnologies-rgb/Bodybuilder.git
+  RepoBranch:
+    Type: String
+    Default: main
+  InstanceType:
+    Type: String
+    Default: t4g.small
+    AllowedValues: [t4g.micro, t4g.small, t3.micro, t3.small]
+  ArmImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+  IntelImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  IsArm: !Or [!Equals [!Ref InstanceType, t4g.micro], !Equals [!Ref InstanceType, t4g.small]]
+
+Resources:
+  WebAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Bodybuilder - web traffic only. No SSH; use Session Manager.
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: udp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: bodybuilder-app
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: OwnSettings
+                Effect: Allow
+                Action: [ssm:PutParameter, ssm:GetParameter]
+                Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bodybuilder/*
+              - Sid: SendSms
+                Effect: Allow
+                Action: sms-voice:SendTextMessage
+                Resource: '*'
+
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ServerRole]
+
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref InstanceType
+      ImageId: !If [IsArm, !Ref ArmImage, !Ref IntelImage]
+      IamInstanceProfile: !Ref ServerProfile
+      SecurityGroupIds: [!GetAtt WebAccess.GroupId]
+      MetadataOptions: { HttpTokens: required, HttpEndpoint: enabled }
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true, DeleteOnTermination: false }
+      Tags:
+        - { Key: Name, Value: bodybuilder }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # First-boot setup. Log: /var/log/bodybuilder-setup.log
+          exec > >(tee -a /var/log/bodybuilder-setup.log) 2>&1
+          set -euxo pipefail
+          export HOME=/root
+
+          # Memory headroom for building the web app on a small instance
+          dd if=/dev/zero of=/swapfile bs=1M count=2048
+          chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+          echo '/swapfile none swap sw 0 0' >> /etc/fstab
+
+          dnf install -y git tar xz postgresql16-server
+
+          # Node.js 22 from nodejs.org, checksum verified
+          NODE_ARCH=x64; CADDY_ARCH=amd64
+          if [ "$(uname -m)" = aarch64 ]; then NODE_ARCH=arm64; CADDY_ARCH=arm64; fi
+          cd /tmp
+          curl -fsSLO https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt
+          NODE_FILE=$(grep "linux-$NODE_ARCH.tar.xz" SHASUMS256.txt | awk '{print $2}')
+          curl -fsSLO "https://nodejs.org/dist/latest-v22.x/$NODE_FILE"
+          grep "$NODE_FILE" SHASUMS256.txt | sha256sum -c -
+          tar -xJf "$NODE_FILE" -C /usr/local --strip-components=1
+
+          # PostgreSQL on the same machine, reachable only from the machine itself
+          DB_PASSWORD=$(openssl rand -hex 24)
+          postgresql-setup --initdb
+          sed -i -E 's/^(host\s+all\s+all\s+(127\.0\.0\.1\/32|::1\/128)\s+)\w+/\1scram-sha-256/' /var/lib/pgsql/data/pg_hba.conf
+          systemctl enable --now postgresql
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE bodybuilder LOGIN PASSWORD '$DB_PASSWORD'" -c "CREATE DATABASE bodybuilder OWNER bodybuilder"
+
+          # Secrets are made here and never leave the account. Copies go to Parameter Store (encrypted).
+          AUTH_SECRET=$(openssl rand -hex 32)
+          ADMIN_PASSWORD=$(openssl rand -base64 15 | tr '+/' 'xy')
+          aws ssm put-parameter --region ${AWS::Region} --name /bodybuilder/admin-password --type SecureString --overwrite --value "$ADMIN_PASSWORD"
+          aws ssm put-parameter --region ${AWS::Region} --name /bodybuilder/auth-secret --type SecureString --overwrite --value "$AUTH_SECRET"
+          aws ssm put-parameter --region ${AWS::Region} --name /bodybuilder/db-password --type SecureString --overwrite --value "$DB_PASSWORD"
+          umask 077
+          cat > /etc/bodybuilder.env <<EOF
+          NODE_ENV=production
+          PORT=8080
+          DATABASE_URL=postgres://bodybuilder:$DB_PASSWORD@127.0.0.1:5432/bodybuilder
+          AUTH_SECRET=$AUTH_SECRET
+          ADMIN_EMAIL=${AdminEmail}
+          ADMIN_PASSWORD=$ADMIN_PASSWORD
+          SEED_DEMO=false
+          AWS_REGION=${AWS::Region}
+          EOF
+          umask 022
+
+          # The app
+          useradd --system --create-home --home-dir /opt/bodybuilder --shell /sbin/nologin bodybuilder
+          chmod 755 /opt/bodybuilder
+          sudo -u bodybuilder git clone --depth 1 --branch ${RepoBranch} ${RepoUrl} /opt/bodybuilder/app
+          cat > /usr/local/bin/bodybuilder-update <<'EOF'
+          #!/bin/bash
+          # Fetches the latest code, rebuilds and restarts. Run as root.
+          set -euo pipefail
+          cd /opt/bodybuilder/app
+          sudo -u bodybuilder git pull --ff-only
+          sudo -u bodybuilder env HOME=/opt/bodybuilder PATH=/usr/local/bin:/usr/bin:/bin npm ci --no-audit --no-fund
+          sudo -u bodybuilder env HOME=/opt/bodybuilder PATH=/usr/local/bin:/usr/bin:/bin npm run build
+          systemctl restart bodybuilder
+          EOF
+          chmod 755 /usr/local/bin/bodybuilder-update
+          cat > /etc/systemd/system/bodybuilder.service <<'EOF'
+          [Unit]
+          Description=Bodybuilder gym CRM
+          After=network-online.target postgresql.service
+          Wants=network-online.target
+          [Service]
+          User=bodybuilder
+          WorkingDirectory=/opt/bodybuilder/app
+          EnvironmentFile=/etc/bodybuilder.env
+          ExecStart=/usr/local/bin/node server/src/server.js
+          Restart=always
+          RestartSec=5
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+          systemctl daemon-reload
+          systemctl enable bodybuilder
+          /usr/local/bin/bodybuilder-update
+
+          # HTTPS: Caddy gets and renews the certificate by itself once the domain points here
+          curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=$CADDY_ARCH" -o /usr/local/bin/caddy
+          chmod 755 /usr/local/bin/caddy
+          useradd --system --create-home --home-dir /var/lib/caddy --shell /sbin/nologin caddy
+          mkdir -p /etc/caddy
+          cat > /etc/caddy/Caddyfile <<'EOF'
+          ${DomainName} {
+            encode gzip
+            reverse_proxy 127.0.0.1:8080
+          }
+          EOF
+          cat > /etc/systemd/system/caddy.service <<'EOF'
+          [Unit]
+          Description=Caddy web server
+          After=network-online.target
+          Wants=network-online.target
+          [Service]
+          User=caddy
+          Environment=XDG_DATA_HOME=/var/lib/caddy XDG_CONFIG_HOME=/var/lib/caddy
+          ExecStart=/usr/local/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+          AmbientCapabilities=CAP_NET_BIND_SERVICE
+          Restart=always
+          RestartSec=5
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+          systemctl daemon-reload
+          systemctl enable --now caddy
+          echo "bodybuilder setup finished"
+
+  PublicAddress:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref Server
+
+Outputs:
+  PublicIp:
+    Description: Create an A record for the domain pointing at this address.
+    Value: !Ref PublicAddress
+  Url:
+    Value: !Sub https://${DomainName}
+  InstanceId:
+    Value: !Ref Server
+  AdminPassword:
+    Description: Where the first platform-admin password is kept (Systems Manager > Parameter Store).
+    Value: /bodybuilder/admin-password

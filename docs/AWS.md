@@ -23,7 +23,36 @@ The app was written so that moving to AWS is configuration, not a rewrite. This 
 3. **Database row security** — tenant isolation is enforced in the application and covered by tests. On RDS, add PostgreSQL row-level security as a second line of defence before holding real customer data.
 4. **Backups** — switch on RDS automated backups (point-in-time recovery) and rehearse one restore. Left out for now at your request.
 
-## Suggested first deployment (pilot)
+## Pilot on the AWS free plan (chosen, December 2026)
+
+A new AWS account on the **free plan** gets USD 100 in credits (up to 200 with the sign-up activities) and is never charged. It ends after **six months or when the credits run out**, whichever is first; the account then closes unless it is upgraded to the paid plan within 90 days. App Runner plus RDS would use the credits up in about two months, so the pilot runs on **one small server** instead:
+
+| Piece | What |
+|---|---|
+| Server | One EC2 `t4g.small` (2 GB) in Mumbai, 20 GB encrypted disk, fixed public address |
+| App | Built from this GitHub repository on the server, run by systemd, restarted if it stops |
+| Database | PostgreSQL 16 on the same server, reachable only from the server itself |
+| HTTPS | Caddy, which gets and renews a free certificate for `bodybuilder.xolnet.in` |
+| Secrets | Generated on the server at first start; encrypted copies in Parameter Store under `/bodybuilder/` |
+| Access | No SSH port. Session Manager only. Ports 80 and 443 open |
+| SMS | The server role may send through AWS End User Messaging, so no keys are needed |
+
+Rough cost against the credits: about USD 14 a month (estimate, not checked against a bill), so USD 100 lasts the six months.
+
+Everything is in one template: `infra/aws/bodybuilder.yaml`.
+
+1. Create the new AWS account (free plan, separate from other apps) and sign the CLI in to it as profile `bodybuilder`.
+2. Deploy:
+   ```
+   aws cloudformation deploy --profile bodybuilder --region ap-south-1 --stack-name bodybuilder --template-file infra/aws/bodybuilder.yaml --capabilities CAPABILITY_IAM --parameter-overrides AdminEmail=you@yourcompany.com
+   ```
+3. Read the `PublicIp` output and add a DNS **A record** `bodybuilder` → that address where `xolnet.in` is managed (its name servers are at mydnsvault.com, not AWS). No transfer of the domain is needed.
+4. A few minutes after the record is live, open https://bodybuilder.xolnet.in. The first admin password is in Systems Manager → Parameter Store → `/bodybuilder/admin-password`; change it after signing in.
+5. To release a new version: push to GitHub, then run `/usr/local/bin/bodybuilder-update` on the server (Session Manager or Run Command).
+
+Limits of this layout, accepted for a pilot: one server means a short outage during updates or if the server fails; the database lives on the server disk and **has no backups yet** (parked); moving to RDS and App Runner later is a database dump and restore plus the settings below.
+
+## Later, on the paid plan
 
 - **App Runner** service from the container image in ECR — 1 vCPU / 2 GB, minimum 1 instance.
 - **RDS PostgreSQL** `db.t4g.micro`, 20 GB gp3, automated backups on, not publicly reachable; App Runner reaches it through a VPC connector.
