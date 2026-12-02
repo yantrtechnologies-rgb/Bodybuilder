@@ -543,7 +543,7 @@ test('32. WhatsApp: consent and plan required, sent once with retries, receipts 
   setWhatsAppSender(async (m) => { if (failing && m.template === 'payment_received') throw new Error('rate limited'); sent.push(m); return { id: `wamid.${sent.length}` }; });
   assert.deepEqual(await deliverWhatsApp(db), { sent: 2, failed: 1 });
   assert.ok(sent.every((m) => m.to === '919876543210'), 'only the member who agreed, in international format');
-  assert.deepEqual(sent.find((m) => m.template === 'welcome_member').params, ['Epsilon Gym', 'Asha Yes', yes.code]);
+  assert.deepEqual(sent.find((m) => m.template === 'welcome_member').params, ['Epsilon Gym', 'Asha Yes']);
   assert.equal(sent.find((m) => m.template === 'payment_reminder').params[1], '₹1,000');
   failing = false;
   assert.deepEqual(await deliverWhatsApp(db), { sent: 1, failed: 0 }, 'the failure is retried');

@@ -14,7 +14,7 @@ export const whatsappConfigured = () => Boolean(transport || (env('WHATSAPP_TOKE
 export const whatsappSender = () => env('WHATSAPP_DISPLAY_NUMBER') || null;
 
 /** Templates the app knows how to fill, with the number of {{n}} placeholders in each body. See docs/WHATSAPP.md. */
-export const TEMPLATES = { payment_reminder: 4, payment_overdue: 4, payment_received: 4, membership_expiring: 3, welcome_member: 3 };
+export const TEMPLATES = { payment_reminder: 4, payment_overdue: 4, payment_received: 4, membership_expiring: 3, welcome_member: 2 };
 
 /** Digits in international format without "+", or null when the number cannot be a mobile number. */
 export function toWaNumber(phone, defaultCountry = env('WHATSAPP_DEFAULT_COUNTRY') || '91') {

@@ -2,7 +2,7 @@
 
 WhatsApp messages to customers go through Meta's **WhatsApp Business Platform (Cloud API)**. It is not the WhatsApp Business phone app. Business-initiated messages (reminders, receipts) may only be sent using **message templates that Meta has approved**, and each one is charged per message.
 
-**Status:** the app side is built and tested with a stand-in sender. It has not sent a real message yet — that needs the Meta details below. Decision taken: **one platform sender number for all gyms**.
+**Status (2 December 2026):** the app side is built and tested with a stand-in sender. On Meta, the app **Bodybuilder** (ID 1940783316889862) exists under the verified business Xolnettechnologies, with a free test sender and the five templates below submitted for review. It has not sent a real message yet: that needs the access token, and the real sender number is still to be decided (see "Where things stand on Meta"). Decision taken: **one platform sender number for all gyms**.
 
 ## What is needed from Meta
 
@@ -29,13 +29,32 @@ Do **not** paste the access token into chat. Put it in the server's environment 
 |---|---|
 | `payment_reminder` | Hi {{1}}, a payment of {{2}} for {{3}} is due on {{4}}. Please pay at the front desk or in the member app. |
 | `payment_overdue` | Hi {{1}}, your payment of {{2}} for {{3}} was due on {{4}}. Please clear it to keep your membership active. |
-| `payment_received` | Hi {{1}}, we received {{2}} at {{3}}. Receipt number {{4}}. Thank you! |
-| `membership_expiring` | Hi {{1}}, your membership at {{2}} ends on {{3}}. Renew to keep your access. |
-| `welcome_member` | Welcome to {{1}}, {{2}}! Your member ID is {{3}}. See you at the gym. |
+| `payment_received` | Hi {{1}}, we have received your payment of {{2}} at {{3}}. Your receipt number is {{4}}. Thank you for training with us! |
+| `membership_expiring` | Hi {{1}}, your membership at {{2}} ends on {{3}}. Please renew at the front desk or in the member app to keep your access. |
+| `welcome_member` | Welcome to {{1}}, {{2}}! Your membership account has been created. You can check in at the front desk or with the member app. See you at the gym. |
 
    Marketing messages (offers, win-back campaigns) need separate templates in the **Marketing** category, cost more, and members must have opted in. Leave those until the utility ones are working.
 7. **Add a payment method** — WhatsApp Manager → Payment settings. Meta bills you directly.
 8. **Put the values on the server** (next section) and send one test message from the Platform console.
+
+   Meta refuses short texts with many placeholders, and treats "your ID is {{n}}" as a login code, which is why three of these are longer than first drafted and the welcome message no longer carries the member ID.
+
+## Where things stand on Meta
+
+| Item | Value |
+|---|---|
+| Meta app | Bodybuilder, ID `1940783316889862`, business Xolnettechnologies (verified) |
+| API-enabled WhatsApp account | "Test WhatsApp Business Account", ID `1112401951830781` — holds the five templates |
+| Test sender | +1 555 149 0675, phone number ID `1571497989373623` (can message up to five phones you add under API Setup) |
+| Your number +91 96927 91725 | Already on a second WhatsApp account, "Xolnet Technologies" (ID `1802919950814970`, phone number ID `1530019906851159`), display name "Xolnet Technologies", status Offline. That account is the **phone-app kind**: Meta answers "WABA not allowed to manage templates" and it cannot send through the API. |
+
+To send from a real number, one of these has to happen:
+
+1. **Use a different number for Bodybuilder** (simplest). Any number that is not on WhatsApp; add it under the Bodybuilder app → WhatsApp → Step 2. Production setup → Add phone number, with display name "Bodybuilder". The Xolnet number and its chats stay as they are.
+2. **Move 96927 91725 to the API.** Delete its account in the WhatsApp Business phone app (Settings → Account → Delete account), then add it as in option 1. The phone app stops working on that number and its chat history is lost; members would see the name it is registered with.
+3. **Keep it on the phone app and the API together** ("coexistence"). Only possible by onboarding through a Meta business partner's signup flow, not from this dashboard.
+
+A payment method must also be added in WhatsApp Manager before business-initiated messages go out from a real number.
 
 ## Switching it on
 

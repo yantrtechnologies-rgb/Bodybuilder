@@ -250,7 +250,7 @@ export default function gymRoutes(api, db) {
     }
     const id = await db.tx(async (tx) => {
       const newId = await insertMember(tx, req, m);
-      await notify(tx, req.gymId, newId, 'welcome', `Welcome to ${req.gym.name}`, 'Your member profile is ready. Check in from the home screen when you arrive.', `welcome:${newId}`, ['welcome_member', '{gym}', '{member}', '{code}']);
+      await notify(tx, req.gymId, newId, 'welcome', `Welcome to ${req.gym.name}`, 'Your member profile is ready. Check in from the home screen when you arrive.', `welcome:${newId}`, ['welcome_member', '{gym}', '{member}']);
       return newId;
     });
     await audit(db, req, 'member.created', m.name);
