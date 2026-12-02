@@ -25,11 +25,13 @@ The app was written so that moving to AWS is configuration, not a rewrite. This 
 
 ## Pilot on the AWS free plan (chosen, December 2026)
 
+**Deployed 3 December 2026** as stack `bodybuilder` in **Sydney (`ap-southeast-2`)**, public address `52.65.228.253`, in a new AWS account separate from other apps (CLI profile `bodybuilder`). The account is AWS’s simplified "project" type and is locked to Sydney; Mumbai is blocked by policy. Consequences: slightly slower pages from India, and Indian SMS with a sender ID (Mumbai or Hyderabad only) cannot be sent from this account until it is moved or advanced features are activated. The free plan runs to 3 June 2027.
+
 A new AWS account on the **free plan** gets USD 100 in credits (up to 200 with the sign-up activities) and is never charged. It ends after **six months or when the credits run out**, whichever is first; the account then closes unless it is upgraded to the paid plan within 90 days. App Runner plus RDS would use the credits up in about two months, so the pilot runs on **one small server** instead:
 
 | Piece | What |
 |---|---|
-| Server | One EC2 `t4g.small` (2 GB) in Mumbai, 20 GB encrypted disk, fixed public address |
+| Server | One EC2 `t4g.small` (2 GB), 20 GB encrypted disk, fixed public address |
 | App | Built from this GitHub repository on the server, run by systemd, restarted if it stops |
 | Database | PostgreSQL 16 on the same server, reachable only from the server itself |
 | HTTPS | Caddy, which gets and renews a free certificate for `bodybuilder.xolnet.in` |
@@ -44,7 +46,7 @@ Everything is in one template: `infra/aws/bodybuilder.yaml`.
 1. Create the new AWS account (free plan, separate from other apps) and sign the CLI in to it as profile `bodybuilder`.
 2. Deploy:
    ```
-   aws cloudformation deploy --profile bodybuilder --region ap-south-1 --stack-name bodybuilder --template-file infra/aws/bodybuilder.yaml --capabilities CAPABILITY_IAM --parameter-overrides AdminEmail=you@yourcompany.com
+   aws cloudformation deploy --profile bodybuilder --region ap-southeast-2 --stack-name bodybuilder --template-file infra/aws/bodybuilder.yaml --capabilities CAPABILITY_IAM --parameter-overrides AdminEmail=you@yourcompany.com
    ```
 3. Read the `PublicIp` output and add a DNS **A record** `bodybuilder` → that address where `xolnet.in` is managed (its name servers are at mydnsvault.com, not AWS). No transfer of the domain is needed.
 4. A few minutes after the record is live, open https://bodybuilder.xolnet.in. The first admin password is in Systems Manager → Parameter Store → `/bodybuilder/admin-password`; change it after signing in.
