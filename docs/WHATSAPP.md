@@ -46,12 +46,12 @@ Do **not** paste the access token into chat. Put it in the server's environment 
 | Meta app | Bodybuilder, ID `1940783316889862`, business Xolnettechnologies (verified) |
 | API-enabled WhatsApp account | "Test WhatsApp Business Account", ID `1112401951830781` — holds the five templates |
 | Test sender | +1 555 149 0675, phone number ID `1571497989373623` (can message up to five phones you add under API Setup) |
-| Your number +91 96927 91725 | Already on a second WhatsApp account, "Xolnet Technologies" (ID `1802919950814970`, phone number ID `1530019906851159`), display name "Xolnet Technologies", status Offline. That account is the **phone-app kind**: Meta answers "WABA not allowed to manage templates" and it cannot send through the API. |
+| Your existing number | Already on a second WhatsApp account, "Xolnet Technologies" (ID `1802919950814970`, phone number ID `1530019906851159`), display name "Xolnet Technologies", status Offline. That account is the **phone-app kind**: Meta answers "WABA not allowed to manage templates" and it cannot send through the API. |
 
 To send from a real number, one of these has to happen:
 
 1. **Use a different number for Bodybuilder** (simplest). Any number that is not on WhatsApp; add it under the Bodybuilder app → WhatsApp → Step 2. Production setup → Add phone number, with display name "Bodybuilder". The Xolnet number and its chats stay as they are.
-2. **Move 96927 91725 to the API.** Delete its account in the WhatsApp Business phone app (Settings → Account → Delete account), then add it as in option 1. The phone app stops working on that number and its chat history is lost; members would see the name it is registered with.
+2. **Move your existing number to the API.** Delete its account in the WhatsApp Business phone app (Settings → Account → Delete account), then add it as in option 1. The phone app stops working on that number and its chat history is lost; members would see the name it is registered with.
 3. **Keep it on the phone app and the API together** ("coexistence"). Only possible by onboarding through a Meta business partner's signup flow, not from this dashboard.
 
 A payment method must also be added in WhatsApp Manager before business-initiated messages go out from a real number.
