@@ -4,7 +4,7 @@ import type { Role } from './lib/types';
 import { Loading } from './components/ui';
 import Layout from './components/Layout';
 import Landing from './pages/Landing';
-import Login from './pages/Login';
+import Login, { ResetPassword } from './pages/Login';
 import Register from './pages/Register';
 import GymPublic from './pages/GymPublic';
 import Checkin from './pages/Checkin';
@@ -47,6 +47,7 @@ export default function App() {
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
+      <Route path="/reset" element={<ResetPassword />} />
       <Route path="/g/:slug" element={<GymPublic />} />
 
       <Route element={<Protected area="platform" />}>

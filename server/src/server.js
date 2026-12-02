@@ -1,13 +1,23 @@
 import { createDb } from './db.js';
 import { createApp } from './app.js';
 import { seed } from './seed.js';
-import { runReminders } from './lib.js';
+import { runReminders, runAutoRenewals } from './lib.js';
+import { deliverPending } from './mail.js';
 
 const db = await createDb();
 await seed(db);
 
-// Reminder engine: on start and then hourly. It is idempotent, so overlapping runs are harmless.
-const remind = () => runReminders(db).then((n) => n && console.log(`[reminders] created ${n}`)).catch((err) => console.error('[reminders]', err.message));
+// Hourly jobs: renewal invoices, then reminders, then email copies. Each is idempotent, so overlapping runs are harmless.
+const remind = async () => {
+  try {
+    const renewed = await runAutoRenewals(db);
+    const created = await runReminders(db);
+    const mail = await deliverPending(db);
+    if (renewed || created || mail.sent || mail.failed) console.log(`[jobs] renewals ${renewed}, reminders ${created}, emails sent ${mail.sent}, failed ${mail.failed}`);
+  } catch (err) {
+    console.error('[jobs]', err.message);
+  }
+};
 remind();
 setInterval(remind, 60 * 60_000).unref();
 

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Eye, EyeOff, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { Copy, Eye, EyeOff, KeyRound, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { api } from '../../lib/api';
 import { applyBrand, useApi, useAuth, useMeta, useToast } from '../../lib/ctx';
 import type { GymSettings, Plan, Staff } from '../../lib/types';
 import { ROLE_LABEL, durationText, fileToAvatar, fmtDate } from '../../lib/utils';
 import { Badge, Button, Confirm, ErrorNote, Field, Loading, Modal, PageHeader, Segmented } from '../../components/ui';
-import PasswordForm from '../../components/PasswordForm';
+import PasswordForm, { TwoStepCard } from '../../components/PasswordForm';
 
 type Tab = 'gym' | 'plans' | 'team' | 'rules' | 'subscription' | 'account';
 const COLORS = ['#e9b949', '#ff6a2b', '#f25c5c', '#ec4899', '#a78bfa', '#5aa9ff', '#22d3ee', '#3ecf8e', '#a3e635'];
@@ -27,7 +27,7 @@ export default function SettingsPage() {
           { value: 'subscription', label: 'Subscription' }, { value: 'account', label: 'Your account' },
         ]} /></div>
       )}
-      {tab === 'account' && <section className="card p-5"><h2 className="mb-4 font-semibold">Change your password</h2><PasswordForm /></section>}
+      {tab === 'account' && <div className="space-y-4"><section className="card p-5"><h2 className="mb-4 font-semibold">Change your password</h2><PasswordForm /></section><TwoStepCard /></div>}
       {owner && tab === 'plans' && <PlansTab />}
       {owner && tab === 'team' && <TeamTab />}
       {owner && ['gym', 'rules', 'subscription'].includes(tab) && <GymTabs tab={tab} />}
@@ -106,6 +106,10 @@ function GymTabs({ tab }: { tab: Tab }) {
         <p className="mb-3 text-xs text-muted">Share it on Instagram or WhatsApp. It shows your plans and collects enquiries straight into Leads.</p>
         <div className="flex gap-2"><input className="input" readOnly value={publicUrl} onFocus={(e) => e.target.select()} /><Button variant="outline" onClick={() => copy(publicUrl, 'Link')}><Copy size={15} /> Copy</Button><a className="btn btn-outline" href={publicUrl} target="_blank" rel="noreferrer">Open</a></div>
       </section>
+      <section className="card flex flex-wrap items-center justify-between gap-3 p-5">
+        <div><h2 className="font-semibold">Your data</h2><p className="text-xs text-muted">Download everything this gym has stored — members, invoices, payments, attendance, leads — as one file.</p></div>
+        <Button variant="outline" onClick={async () => { try { const data = await api.get<unknown>('/gym/export'); const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })); Object.assign(document.createElement('a'), { href: url, download: `${g.slug}-export.json` }).click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (err) { toast((err as Error).message, 'bad'); } }}>Download export</Button>
+      </section>
       <div className="sticky bottom-20 z-10 flex justify-end lg:bottom-4"><Button type="submit" className="shadow-xl">Save changes</Button></div>
     </form>
   );
@@ -127,6 +131,7 @@ function GymTabs({ tab }: { tab: Tab }) {
           <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--color-accent)]" checked={f.blockOverdueCheckin} onChange={(e) => set('blockOverdueCheckin', e.target.checked)} />
           <span><span className="font-medium">Stop check-in when a payment is overdue</span><span className="block text-xs text-muted">Expired, frozen and suspended members are always refused. Owners and managers can override at the desk; every override is logged.</span></span>
         </label>
+        <Field label="Create automatic renewal invoices this many days before expiry" hint="Only for members who have automatic renewal switched on" className="max-w-xs"><input className="input" type="number" min="0" max="30" value={f.renewDaysBefore} onChange={(e) => set('renewDaysBefore', Number(e.target.value))} /></Field>
         <Field label="Largest discount a manager can give (%)" hint="Receptionists cannot give discounts; you can give any amount" className="max-w-xs"><input className="input" type="number" min="0" max="100" value={f.maxStaffDiscount} onChange={(e) => set('maxStaffDiscount', Number(e.target.value))} /></Field>
         <Button type="submit">Save rules</Button>
       </form>
@@ -169,6 +174,11 @@ function GymTabs({ tab }: { tab: Tab }) {
             </div>
           ))}
         </div>
+        {sub.payments.length > 0 && (
+          <div className="mt-4"><p className="eyebrow mb-2">Subscription payments</p>
+            <ul className="divide-y divide-line rounded-xl border border-line text-sm">{sub.payments.map((p) => <li key={p.paidAt} className="flex items-center justify-between gap-3 px-4 py-2.5"><span>{p.planName} · {p.cycle}<span className="block text-xs text-muted">{fmtDate(p.periodStart)} – {fmtDate(p.periodEnd)} · {p.method}</span></span><span className="font-semibold tabular-nums">₹{p.amount.toLocaleString('en-IN')}</span></li>)}</ul>
+          </div>
+        )}
         <p className="mt-4 text-xs text-muted">To renew or change plan, contact the platform team — subscription payments are recorded by them (online subscription checkout is not connected yet).</p>
       </section>
 
@@ -247,7 +257,9 @@ function TeamTab() {
   const { data, error, loading, reload } = useApi<Staff[]>('/staff');
   const [draft, setDraft] = useState<{ id?: number; name: string; email: string; phone: string; role: string; password: string; active: boolean } | null>(null);
   const [removing, setRemoving] = useState<Staff | null>(null);
+  const [link, setLink] = useState<{ name: string; url: string } | null>(null);
   const run = async (fn: () => Promise<unknown>, message: string, after?: () => void) => { try { await fn(); toast(message); reload(); after?.(); } catch (e) { toast((e as Error).message, 'bad'); } };
+  const resetLink = async (s: Staff) => { try { const r = await api.post<{ token: string; name: string }>(`/staff/${s.id}/reset-link`); setLink({ name: r.name, url: `${location.origin}/reset?token=${r.token}` }); } catch (e) { toast((e as Error).message, 'bad'); } };
 
   if (error) return <ErrorNote message={error} onRetry={reload} />;
   return (
@@ -262,9 +274,11 @@ function TeamTab() {
             <li key={s.id} className="flex items-center gap-3 px-5 py-3">
               <div className="min-w-0 flex-1"><p className="truncate font-medium">{s.name}{s.id === user!.id ? ' (you)' : ''}</p><p className="truncate text-xs text-muted">{s.email}</p></div>
               {s.active === false && <Badge tone="bad">Deactivated</Badge>}
+              {s.mfa && <Badge tone="ok">2-step</Badge>}
               <Badge tone={s.role === 'owner' ? 'accent' : 'muted'}>{ROLE_LABEL[s.role]}</Badge>
               {s.role !== 'owner' && (
                 <div className="flex">
+                  <button onClick={() => resetLink(s)} className="rounded-lg p-2 text-muted hover:bg-white/5 hover:text-ink" aria-label="Password reset link" title="Password reset link"><KeyRound size={15} /></button>
                   <button onClick={() => setDraft({ id: s.id, name: s.name, email: s.email ?? '', phone: s.phone ?? '', role: s.role, password: '', active: s.active !== false })} className="rounded-lg p-2 text-muted hover:bg-white/5 hover:text-ink" aria-label="Edit"><Pencil size={15} /></button>
                   <button onClick={() => setRemoving(s)} className="rounded-lg p-2 text-muted hover:bg-white/5 hover:text-bad" aria-label="Remove"><Trash2 size={15} /></button>
                 </div>
@@ -283,8 +297,13 @@ function TeamTab() {
             <Field label="Phone"><input className="input" type="tel" value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} /></Field>
             <Field label={draft.id ? 'New password (optional)' : 'Password'} hint="At least 8 characters"><input className="input" type="text" minLength={8} required={!draft.id} value={draft.password} onChange={(e) => setDraft({ ...draft, password: e.target.value })} autoComplete="off" /></Field>
             {draft.id && <label className="col-span-2 flex items-center gap-3 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--color-accent)]" checked={draft.active} onChange={(e) => setDraft({ ...draft, active: e.target.checked })} /> Can sign in</label>}
+            {draft.id && data?.find((x) => x.id === draft.id)?.mfa && <div className="col-span-2"><Button size="sm" variant="outline" onClick={() => run(() => api.put(`/staff/${draft.id}`, { resetMfa: true }), 'Two-step login reset', () => setDraft(null))}>Reset their two-step login (lost phone)</Button></div>}
           </form>
         )}
+      </Modal>
+      <Modal open={Boolean(link)} onClose={() => setLink(null)} title={`Reset link for ${link?.name ?? ''}`} footer={<Button onClick={() => setLink(null)}>Done</Button>}>
+        <p className="text-sm text-muted">Send this link to {link?.name} privately. It lets them choose a new password, works once and expires in 24 hours.</p>
+        <div className="mt-4 flex gap-2"><input className="input" readOnly value={link?.url ?? ''} onFocus={(e) => e.target.select()} /><Button variant="outline" onClick={() => { navigator.clipboard?.writeText(link!.url); toast('Link copied'); }}>Copy</Button></div>
       </Modal>
       <Confirm open={Boolean(removing)} onClose={() => setRemoving(null)} title={`Remove ${removing?.name ?? ''}?`} confirmLabel="Remove" message="Their login is deleted immediately. Members assigned to them become unassigned."
         onConfirm={() => run(() => api.del(`/staff/${removing!.id}`), 'Staff removed').finally(() => setRemoving(null))} />

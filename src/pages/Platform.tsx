@@ -5,7 +5,7 @@ import { useApi, useMeta, useToast } from '../lib/ctx';
 import type { SaasPlan } from '../lib/types';
 import { fmtDate, fmtDateTime } from '../lib/utils';
 import { Badge, Button, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Segmented, Stat } from '../components/ui';
-import PasswordForm from '../components/PasswordForm';
+import PasswordForm, { TwoStepCard } from '../components/PasswordForm';
 
 interface GymRow {
   id: number; name: string; slug: string; ownerName: string; email: string; phone: string | null; city: string | null; status: 'pending' | 'active' | 'suspended';
@@ -40,6 +40,7 @@ export default function Platform() {
   const [pay, setPay] = useState({ cycle: 'monthly', amount: '', method: 'UPI', note: '' });
   const [plan, setPlan] = useState<(Partial<SaasPlan> & { name: string; features: string[] }) | null>(null);
   const [form, setForm] = useState<Settings | null>(null);
+  const [link, setLink] = useState<{ name: string; url: string } | null>(null);
 
   const reload = () => { overview.reload(); gyms.reload(); plans.reload(); };
   const run = async (fn: () => Promise<unknown>, message: string, after?: () => void) => { try { await fn(); toast(message); reload(); after?.(); } catch (e) { toast((e as Error).message, 'bad'); } };
@@ -129,6 +130,7 @@ export default function Platform() {
             <div className="sm:col-span-2"><Button type="submit">Save settings</Button></div>
           </form>
           <section className="card p-5"><h2 className="mb-4 font-semibold">Your password</h2><PasswordForm /></section>
+          <TwoStepCard />
         </div>
       ))}
 
@@ -148,7 +150,15 @@ export default function Platform() {
           </Field>
           <Field label="Subscription plan" hint="Upgrades and downgrades apply at once"><select className="input" required value={gymForm.saasPlanId} onChange={(e) => setGymForm({ ...gymForm, saasPlanId: e.target.value })}>{(plans.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
           <Field label="Valid until" hint="Extend a trial or correct a date"><input className="input" type="date" value={gymForm.subscriptionEnds} onChange={(e) => setGymForm({ ...gymForm, subscriptionEnds: e.target.value })} /></Field>
+          <div className="col-span-2 border-t border-line pt-4">
+            <Button size="sm" variant="outline" onClick={async () => { if (!window.confirm(`Create a password reset link for the owner of ${editing!.name}? This also switches off their two-step login and is recorded in the audit log.`)) return; try { const r = await api.post<{ token: string; name: string }>(`/platform/gyms/${editing!.id}/owner-reset`); setEditing(null); setLink({ name: r.name, url: `${location.origin}/reset?token=${r.token}` }); } catch (e) { toast((e as Error).message, 'bad'); } }}>Owner locked out? Create reset link</Button>
+          </div>
         </form>
+      </Modal>
+
+      <Modal open={Boolean(link)} onClose={() => setLink(null)} title={`Reset link for ${link?.name ?? ''}`} footer={<Button onClick={() => setLink(null)}>Done</Button>}>
+        <p className="text-sm text-muted">Send this to the owner privately, after confirming it really is them. It works once and expires in 24 hours.</p>
+        <div className="mt-4 flex gap-2"><input className="input" readOnly value={link?.url ?? ''} onFocus={(e) => e.target.select()} /><Button variant="outline" onClick={() => { navigator.clipboard?.writeText(link!.url); toast('Link copied'); }}>Copy</Button></div>
       </Modal>
 
       <Modal open={Boolean(paying)} onClose={() => setPaying(null)} title={`Subscription payment — ${paying?.name ?? ''}`} footer={<><Button variant="outline" onClick={() => setPaying(null)}>Cancel</Button><Button type="submit" form="saas-pay-form">Record payment</Button></>}>

@@ -1,12 +1,14 @@
 import { hashPassword, randomToken, encrypt, decrypt, can, STAFF_ROLES } from './auth.js';
 import { today, now, addDays } from './dates.js';
+import { createResetToken } from './app.js';
+import { emailConfigured } from './mail.js';
 import {
   fail, str, num, money, toId, dateOr, toEmail, toPassword, toColor, toImage,
   requirePerm, requireRole, requireFeature, audit, notify, MEMBER_SELECT, decorate, getMember,
   createMembership, recordPayment, refundPayment, platformSettings,
 } from './lib.js';
 
-const MEMBER_FIELDS = ['name', 'email', 'phone', 'gender', 'dob', 'address', 'emergencyContact', 'goal', 'notes', 'healthNotes', 'height', 'goalWeight', 'avatar', 'trainerId', 'startDate', 'endDate', 'joinedAt', 'hold'];
+const MEMBER_FIELDS = ['name', 'email', 'phone', 'gender', 'dob', 'address', 'emergencyContact', 'goal', 'notes', 'healthNotes', 'height', 'goalWeight', 'avatar', 'trainerId', 'startDate', 'endDate', 'joinedAt', 'hold', 'autoRenew'];
 const SELF_FIELDS = ['phone', 'address', 'emergencyContact', 'goal', 'height', 'goalWeight', 'avatar'];
 const snake = (k) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 
@@ -16,14 +18,15 @@ export default function gymRoutes(api, db) {
   // ---------- gym profile, branding, rules ----------
   api.get('/gym', async (req, res) => {
     const g = req.gym;
-    const base = { id: g.id, name: g.name, slug: g.slug, logo: g.logo, primaryColor: g.primaryColor, currency: g.currency, tagline: g.tagline, checkinToken: can(req.user.role, 'attendance') ? g.checkinToken : undefined, onlinePayments: Boolean(g.rzpKeyId) && req.features.includes('online_payments') };
+    const base = { id: g.id, name: g.name, slug: g.slug, logo: g.logo, primaryColor: g.primaryColor, currency: g.currency, tagline: g.tagline, checkinToken: can(req.user.role, 'attendance') ? g.checkinToken : undefined, onlinePayments: Boolean(g.rzpKeyId) && req.features.includes('online_payments'), emailConfigured: emailConfigured() };
     if (req.user.role !== 'owner') return res.json(base);
     const settings = await platformSettings(db);
     res.json({
       ...base, businessName: g.businessName, ownerName: g.ownerName, email: g.email, phone: g.phone, address: g.address, city: g.city, gstin: g.gstin,
       about: g.about, hours: g.hours, terms: g.terms, memberPrefix: g.memberPrefix, reminderOffsets: g.reminderOffsets, blockOverdueCheckin: g.blockOverdueCheckin,
-      maxStaffDiscount: g.maxStaffDiscount, rzpKeyId: g.rzpKeyId, rzpConfigured: Boolean(g.rzpKeyId && g.rzpKeySecret), rzpWebhookConfigured: Boolean(g.rzpWebhookSecret),
-      subscription: { state: req.subscription, status: g.subscriptionStatus, ends: g.subscriptionEnds, planName: g.saasPlanName, maxMembers: g.maxMembers, maxStaff: g.maxStaff, features: req.features, graceDays: settings.graceDays },
+      maxStaffDiscount: g.maxStaffDiscount, renewDaysBefore: g.renewDaysBefore, rzpKeyId: g.rzpKeyId, rzpConfigured: Boolean(g.rzpKeyId && g.rzpKeySecret), rzpWebhookConfigured: Boolean(g.rzpWebhookSecret),
+      subscription: { state: req.subscription, status: g.subscriptionStatus, ends: g.subscriptionEnds, planName: g.saasPlanName, maxMembers: g.maxMembers, maxStaff: g.maxStaff, features: req.features, graceDays: settings.graceDays,
+        payments: await db.q('SELECT plan_name, cycle, amount, period_start, period_end, method, paid_at FROM saas_invoices WHERE gym_id = $1 ORDER BY id DESC LIMIT 24', [g.id]) },
       usage: {
         members: (await db.one("SELECT COUNT(*)::int AS n FROM members WHERE gym_id = $1 AND hold IS DISTINCT FROM 'cancelled'", [g.id])).n,
         staff: (await db.one("SELECT COUNT(*)::int AS n FROM users WHERE gym_id = $1 AND role <> 'member'", [g.id])).n,
@@ -42,11 +45,11 @@ export default function gymRoutes(api, db) {
     const offsets = Array.isArray(b.reminderOffsets) ? [...new Set(b.reminderOffsets.map(Number).filter((n) => Number.isInteger(n) && n >= -30 && n <= 60))].sort((x, y) => x - y) : g.reminderOffsets;
     await db.q(
       `UPDATE gyms SET name = $1, business_name = $2, phone = $3, address = $4, city = $5, gstin = $6, tagline = $7, about = $8, hours = $9, terms = $10,
-         logo = $11, primary_color = $12, currency = $13, member_prefix = $14, reminder_offsets = $15, block_overdue_checkin = $16, max_staff_discount = $17 WHERE id = $18`,
+         logo = $11, primary_color = $12, currency = $13, member_prefix = $14, reminder_offsets = $15, block_overdue_checkin = $16, max_staff_discount = $17, renew_days_before = $19 WHERE id = $18`,
       [str(b.name, 60) ?? g.name, str(b.businessName, 120), str(b.phone, 30), str(b.address, 300), str(b.city, 80), str(b.gstin, 20)?.toUpperCase() ?? null, str(b.tagline, 120),
         str(b.about, 1500), str(b.hours, 200), str(b.terms, 4000), 'logo' in b ? toImage(b.logo) : g.logo, toColor(b.primaryColor, g.primaryColor), str(b.currency, 5) ?? g.currency,
         (str(b.memberPrefix, 6) ?? g.memberPrefix).toUpperCase().replace(/[^A-Z0-9]/g, '') || 'M', JSON.stringify(offsets), 'blockOverdueCheckin' in b ? Boolean(b.blockOverdueCheckin) : g.blockOverdueCheckin,
-        Math.min(100, Math.max(0, num(b.maxStaffDiscount) ?? g.maxStaffDiscount)), g.id],
+        Math.min(100, Math.max(0, num(b.maxStaffDiscount) ?? g.maxStaffDiscount)), g.id, Math.min(30, Math.max(0, Math.round(num(b.renewDaysBefore) ?? g.renewDaysBefore)))],
     );
     await audit(db, req, 'gym.settings_updated');
     res.json({ success: true });
@@ -69,7 +72,7 @@ export default function gymRoutes(api, db) {
   api.get('/audit', owner, async (req, res) => res.json(await db.q('SELECT * FROM audit_logs WHERE gym_id = $1 ORDER BY id DESC LIMIT 200', [req.gymId])));
 
   // ---------- staff ----------
-  const STAFF = "SELECT id, name, email, phone, role, active, created_at FROM users WHERE gym_id = $1 AND role <> 'member'";
+  const STAFF = "SELECT id, name, email, phone, role, active, totp_enabled AS mfa, created_at FROM users WHERE gym_id = $1 AND role <> 'member'";
   api.get('/staff', requirePerm('members.read'), async (req, res) => {
     const rows = await db.q(`${STAFF} ORDER BY id`, [req.gymId]);
     res.json(req.user.role === 'owner' ? rows : rows.map(({ id, name, role }) => ({ id, name, role })));
@@ -98,9 +101,31 @@ export default function gymRoutes(api, db) {
       const { hash, salt } = hashPassword(toPassword(b.password));
       await db.q('UPDATE users SET password_hash = $1, salt = $2 WHERE id = $3 AND gym_id = $4', [hash, salt, id, req.gymId]);
     }
-    await audit(db, req, 'staff.updated', `${u.name}: ${role}${b.active === false ? ', deactivated' : ''}`);
+    if (b.resetMfa === true) await db.q('UPDATE users SET totp_enabled = FALSE, totp_secret = NULL WHERE id = $1 AND gym_id = $2', [id, req.gymId]);
+    await audit(db, req, 'staff.updated', `${u.name}: ${role}${b.active === false ? ', deactivated' : ''}${b.resetMfa === true ? ', two-step login reset' : ''}`);
     res.json({ success: true });
   });
+  // A one-time link the owner hands to a staff member who forgot their password.
+  api.post('/staff/:id/reset-link', owner, async (req, res) => {
+    const u = await db.one(`${STAFF} AND id = $2`, [req.gymId, toId(req.params.id)]) ?? fail(404, 'Staff member not found');
+    if (u.role === 'owner') fail(400, 'Use “Forgot password” on the sign-in page for your own account');
+    const token = await createResetToken(db, u.id, 24, req.user.name);
+    await audit(db, req, 'staff.reset_link', u.name);
+    res.status(201).json({ token, name: u.name });
+  });
+
+  // Everything this gym has stored, in one file — for the owner's own records or to move elsewhere.
+  api.get('/gym/export', owner, async (req, res) => {
+    const tables = ['plans', 'members', 'memberships', 'invoices', 'invoice_items', 'payments', 'attendance', 'leads', 'lead_activities', 'weights', 'daily_logs', 'workouts', 'notifications'];
+    const data = {};
+    for (const table of tables) data[table] = await db.q(`SELECT * FROM ${table} WHERE gym_id = $1 ORDER BY id`, [req.gymId]);
+    for (const m of data.members) { delete m.qrToken; delete m.avatar; }
+    data.staff = await db.q(`${STAFF} ORDER BY id`, [req.gymId]);
+    const { rzpKeySecret, rzpWebhookSecret, checkinToken, features, ...gym } = req.gym;
+    await audit(db, req, 'gym.data_exported');
+    res.json({ exportedAt: new Date().toISOString(), gym: { ...gym, logo: undefined }, ...data });
+  });
+
   api.delete('/staff/:id', owner, async (req, res) => {
     const gone = await db.one("DELETE FROM users WHERE id = $1 AND gym_id = $2 AND role NOT IN ('owner', 'member') RETURNING name", [toId(req.params.id), req.gymId]);
     if (!gone) fail(404, 'Staff member not found');
@@ -171,6 +196,7 @@ export default function gymRoutes(api, db) {
         if (out.trainerId && !(await db.one("SELECT id FROM users WHERE id = $1 AND gym_id = $2 AND role <> 'member'", [out.trainerId, req.gymId]))) fail(400, 'Unknown trainer');
       } else if (['dob', 'startDate', 'endDate', 'joinedAt'].includes(key)) out[key] = dateOr(v, null);
       else if (key === 'hold') out.hold = ['frozen', 'suspended', 'cancelled'].includes(v) ? v : null;
+      else if (key === 'autoRenew') out.autoRenew = Boolean(v);
       else if (key === 'avatar') out.avatar = toImage(v);
       else out[key] = str(v, key === 'notes' || key === 'healthNotes' ? 2000 : 300);
     }
@@ -193,7 +219,7 @@ export default function gymRoutes(api, db) {
   }
 
   api.post('/members', requirePerm('members.write'), async (req, res) => {
-    const m = await memberInput(req, req.body ?? {}, MEMBER_FIELDS.filter((f) => f !== 'hold'));
+    const m = await memberInput(req, req.body ?? {}, MEMBER_FIELDS.filter((f) => f !== 'hold' && f !== 'autoRenew'));
     if (!m.name) fail(400, 'Name is required');
     if (m.phone && req.body?.allowDuplicate !== true) {
       const dup = await db.one('SELECT name, code FROM members WHERE gym_id = $1 AND phone = $2', [req.gymId, m.phone]);
@@ -283,14 +309,21 @@ export default function gymRoutes(api, db) {
       const limit = req.user.role === 'manager' ? req.gym.maxStaffDiscount : 0;
       if (gross === 0 || (discount / gross) * 100 > limit + 0.001) fail(403, limit ? `You can approve discounts up to ${limit}%. Ask the owner for more.` : 'Only a manager or the owner can give a discount.');
     }
-    const paid = money(Math.max(0, num(b.amountPaid) ?? 0));
+    let paid = money(Math.max(0, num(b.amountPaid) ?? 0));
     const out = await db.tx(async (tx) => {
-      const made = await createMembership(tx, { gymId: req.gymId, member, plan, startDate: dateOr(b.startDate, undefined), discount, includeAdmission: Boolean(b.includeAdmission), dueDate: dateOr(b.dueDate, undefined), note: str(b.note, 300) });
-      if (paid > 0 && made.invoice.total > 0) await recordPayment(tx, { gymId: req.gymId, invoiceId: made.invoice.id, amount: paid, method: str(b.method, 40), reference: str(b.reference, 80), createdBy: req.user.name });
+      const made = await createMembership(tx, { gymId: req.gymId, member, plan, startDate: dateOr(b.startDate, undefined), discount, includeAdmission: Boolean(b.includeAdmission), dueDate: dateOr(b.dueDate, undefined), note: str(b.note, 300), instalments: num(b.instalments) ?? 1 });
+      if (paid > money(made.invoices.reduce((s, i) => s + i.total, 0)) + 0.005) fail(400, 'The amount received is more than the invoice total');
+      // Money received now is applied to the instalments in order.
+      for (const inv of made.invoices) {
+        const part = Math.min(paid, inv.total);
+        if (part <= 0.005) break;
+        await recordPayment(tx, { gymId: req.gymId, invoiceId: inv.id, amount: part, method: str(b.method, 40), reference: str(b.reference, 80), createdBy: req.user.name });
+        paid = money(paid - part);
+      }
       return made;
     });
-    await audit(db, req, 'membership.assigned', `${member.name}: ${plan.name}, invoice ${out.invoice.number}${discount ? `, discount ${discount}` : ''}`);
-    res.status(201).json({ member: await getMember(db, req, member.id), invoiceId: out.invoice.id });
+    await audit(db, req, 'membership.assigned', `${member.name}: ${plan.name}, invoice ${out.invoice.number}${out.invoices.length > 1 ? ` in ${out.invoices.length} instalments` : ''}${discount ? `, discount ${discount}` : ''}`);
+    res.status(201).json({ member: await getMember(db, req, member.id), invoiceId: out.invoice.id, invoiceIds: out.invoices.map((i) => i.id) });
   });
 
   const INVOICE_ROWS = 'SELECT i.*, m.code AS member_code FROM invoices i LEFT JOIN members m ON m.id = i.member_id';

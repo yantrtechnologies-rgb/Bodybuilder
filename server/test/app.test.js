@@ -11,7 +11,9 @@ process.env.ADMIN_PASSWORD = 'admin-test-pw';
 const { createDb } = await import('../src/db.js');
 const { createApp } = await import('../src/app.js');
 const { seed } = await import('../src/seed.js');
-const { runReminders } = await import('../src/lib.js');
+const { runReminders, runAutoRenewals } = await import('../src/lib.js');
+const { setMailer, deliverPending } = await import('../src/mail.js');
+const { codeAt } = await import('../src/totp.js');
 const { today, addDays } = await import('../src/dates.js');
 
 let db; let server; let base;
@@ -233,4 +235,111 @@ test('13. editing a plan does not change existing invoices or memberships', asyn
   await ok('PUT', `/plans/${S.plan.id}`, S.a, { name: 'Monthly', durationValue: 1, durationUnit: 'month', price: 9999 });
   assert.equal((await ok('GET', `/invoices/${S.inv.id}`, S.a)).total, 1298);
   assert.equal((await db.one('SELECT price FROM memberships WHERE member_id = $1 ORDER BY id LIMIT 1', [S.m1.id])).price, 1000);
+});
+
+// ---- these run on a third gym so they do not depend on the state left by the tests above ----
+test('14. instalments: the total is split exactly, each part with its own due date', async () => {
+  const c = await ok('POST', '/public/register', null, { gymName: 'Gamma Gym', ownerName: 'Gita', email: 'c@gamma.test', password: 'password-c' });
+  S.c = c.token;
+  S.planC = await ok('POST', '/plans', S.c, { name: 'Annual', durationValue: 12, durationUnit: 'month', price: 10000, taxPercent: 18 });
+  S.mc = await ok('POST', '/members', S.c, { name: 'Split Payer', email: 'split@gamma.test' });
+  const r = await ok('POST', `/members/${S.mc.id}/memberships`, S.c, { planId: S.planC.id, instalments: 3, amountPaid: 5000, method: 'UPI' });
+  assert.equal(r.invoiceIds.length, 3);
+  const invoices = (await ok('GET', `/invoices?memberId=${S.mc.id}`, S.c)).sort((a, b) => a.id - b.id);
+  assert.equal(Math.round(invoices.reduce((t, i) => t + i.total, 0) * 100), 1180000, 'parts add up to 10,000 + 18%');
+  assert.deepEqual(invoices.map((i) => i.dueDate), [0, 1, 2].map((n) => { const d = new Date(); const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }));
+  // 5,000 received now: first instalment (3,933.33) fully paid, the rest goes to the second.
+  assert.deepEqual(invoices.map((i) => i.status), ['paid', 'partial', 'unpaid']);
+  assert.equal(r.member.balance, 6800);
+  assert.equal(r.member.status, 'active', 'future instalments are not overdue');
+  assert.equal((await call('POST', `/members/${S.mc.id}/memberships`, S.c, { planId: S.planC.id, amountPaid: 999999 })).status, 400);
+});
+
+test('15. automatic renewal creates the next term and invoice once', async () => {
+  const monthly = await ok('POST', '/plans', S.c, { name: 'Monthly', durationValue: 1, durationUnit: 'month', price: 1500 });
+  const m = await ok('POST', '/members', S.c, { name: 'Auto Renew' });
+  await ok('POST', `/members/${m.id}/memberships`, S.c, { planId: monthly.id, startDate: addDays(today(), -28), amountPaid: 1500 });
+  const before = await ok('GET', `/members/${m.id}`, S.c);
+  assert.equal(await runAutoRenewals(db), 0, 'nothing happens unless the member opted in');
+  await ok('PUT', `/members/${m.id}`, S.c, { autoRenew: true });
+  await ok('PUT', '/gym', S.c, { renewDaysBefore: 5 });
+  assert.equal(await runAutoRenewals(db), 1);
+  assert.equal(await runAutoRenewals(db), 0, 'a second run does not bill again');
+  const after = await ok('GET', `/members/${m.id}`, S.c);
+  assert.ok(after.endDate > before.endDate);
+  assert.equal(after.balance, 1500);
+  const inv = (await ok('GET', `/invoices?memberId=${m.id}`, S.c))[0];
+  assert.equal(inv.dueDate, addDays(before.endDate, 1));
+});
+
+test('16. password reset: single-use links; forgot never reveals whether an email exists', async () => {
+  await ok('POST', '/staff', S.c, { name: 'Desk C', email: 'desk@gamma.test', role: 'receptionist', password: 'password-old' });
+  const staff = (await ok('GET', '/staff', S.c)).find((u) => u.email === 'desk@gamma.test');
+  const { token } = await ok('POST', `/staff/${staff.id}/reset-link`, S.c);
+  assert.equal((await call('POST', '/auth/reset', null, { token: 'wrong', password: 'password-new' })).status, 400);
+  await ok('POST', '/auth/reset', null, { token, password: 'password-new' });
+  assert.equal((await call('POST', '/auth/reset', null, { token, password: 'password-again' })).status, 400, 'a link works once');
+  assert.equal((await call('POST', '/auth/login', null, { email: 'desk@gamma.test', password: 'password-old' })).status, 401);
+  await login('desk@gamma.test', 'password-new');
+  assert.equal((await call('POST', `/staff/${staff.id}/reset-link`, await login('desk@gamma.test', 'password-new'))).status, 403, 'only the owner can issue links');
+
+  // Self-service: the reset email carries the link; unknown addresses get the same answer.
+  const outbox = [];
+  setMailer(async (mail) => { outbox.push(mail); });
+  const known = await ok('POST', '/auth/forgot', null, { email: 'c@gamma.test' });
+  const unknown = await ok('POST', '/auth/forgot', null, { email: 'nobody@nowhere.test' });
+  assert.deepEqual(known, unknown);
+  assert.equal(outbox.length, 1);
+  const emailed = outbox[0].text.match(/token=([\w-]+)/)[1];
+  await ok('POST', '/auth/reset', null, { token: emailed, password: 'password-c2' });
+  S.c = await login('c@gamma.test', 'password-c2');
+  setMailer(null);
+});
+
+test('17. two-step login: required once enabled, wrong codes refused, owner lockout can be cleared by support', async () => {
+  const { secret } = await ok('POST', '/auth/mfa/setup', S.c);
+  assert.equal((await call('POST', '/auth/mfa/enable', S.c, { code: '000000' })).status, 400);
+  await ok('POST', '/auth/mfa/enable', S.c, { code: codeAt(secret) });
+  const noCode = await call('POST', '/auth/login', null, { email: 'c@gamma.test', password: 'password-c2' });
+  assert.equal(noCode.status, 401);
+  assert.equal(noCode.body.mfaRequired, true);
+  assert.equal(noCode.body.token, undefined);
+  const bad = codeAt(secret) === '123456' ? '654321' : '123456';
+  assert.equal((await call('POST', '/auth/login', null, { email: 'c@gamma.test', password: 'password-c2', code: bad })).status, 401);
+  const good = await ok('POST', '/auth/login', null, { email: 'c@gamma.test', password: 'password-c2', code: codeAt(secret) });
+  assert.equal(good.user.mfa, true);
+  assert.equal(JSON.stringify(await ok('GET', '/auth/me', good.token)).includes(secret), false, 'the secret is never sent back');
+
+  // Lost phone: the platform admin issues a reset link, which also clears two-step login. It is audited.
+  const gym = (await ok('GET', '/platform/gyms', S.admin)).find((g) => g.email === 'c@gamma.test');
+  const { token } = await ok('POST', `/platform/gyms/${gym.id}/owner-reset`, S.admin);
+  await ok('POST', '/auth/reset', null, { token, password: 'password-c3' });
+  S.c = await login('c@gamma.test', 'password-c3');
+  assert.ok((await ok('GET', '/platform/audit', S.admin)).some((a) => a.action === 'platform.owner_reset_link'));
+});
+
+test('18. email delivery: sent once, failures recorded and retried, nothing sent when not configured', async () => {
+  assert.deepEqual(await deliverPending(db), { sent: 0, failed: 0 }, 'no provider configured: nothing is attempted or faked');
+  let fail = true;
+  const sent = [];
+  setMailer(async (mail) => { if (fail && mail.to === 'split@gamma.test') throw new Error('mailbox unavailable'); sent.push(mail); });
+  const first = await deliverPending(db);
+  assert.ok(first.failed >= 1);
+  const log = await ok('GET', '/notifications', S.c);
+  assert.ok(log.some((n) => n.emailStatus === 'failed' && n.emailError === 'mailbox unavailable'));
+  fail = false;
+  const second = await deliverPending(db);
+  assert.equal(second.sent, first.failed, 'failed emails are retried');
+  assert.deepEqual(await deliverPending(db), { sent: 0, failed: 0 }, 'and never sent twice');
+  setMailer(null);
+});
+
+test('19. owner can export all of their gym data — and only theirs', async () => {
+  const data = await ok('GET', '/gym/export', S.c);
+  assert.equal(data.gym.name, 'Gamma Gym');
+  assert.ok(data.members.length >= 2 && data.invoices.length >= 4 && data.payments.length >= 2);
+  assert.ok(data.members.every((m) => m.gymId === data.gym.id));
+  const text = JSON.stringify(data);
+  for (const leaked of ['passwordHash', 'salt', 'rzpKeySecret', 'totpSecret', 'Member One', 'alpha.test']) assert.equal(text.includes(leaked), false, `${leaked} must not appear`);
+  assert.equal((await call('GET', '/gym/export', await login('desk@gamma.test', 'password-new'))).status, 403);
 });

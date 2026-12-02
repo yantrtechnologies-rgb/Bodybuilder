@@ -98,7 +98,7 @@ export async function nextSeq(db, gymId, which) {
 const pad5 = (n) => String(n).padStart(5, '0');
 
 /** Assigns a plan: membership record (price snapshot) + invoice + member dates, all in the caller's transaction. */
-export async function createMembership(tx, { gymId, member, plan, startDate, discount = 0, includeAdmission = false, dueDate, note }) {
+export async function createMembership(tx, { gymId, member, plan, startDate, discount = 0, includeAdmission = false, dueDate, note, instalments = 1 }) {
   const t = today();
   const continuing = member.endDate && member.endDate >= t;
   const start = startDate ?? (continuing ? addDays(member.endDate, 1) : t);
@@ -114,20 +114,66 @@ export async function createMembership(tx, { gymId, member, plan, startDate, dis
   const disc = money(Math.min(Math.max(discount, 0), subtotal));
   const tax = money(((subtotal - disc) * plan.taxPercent) / 100);
   const total = money(subtotal - disc + tax);
-  const number = `INV-${pad5(await nextSeq(tx, gymId, 'invoice'))}`;
-  const invoice = await tx.one(
-    `INSERT INTO invoices (gym_id, number, member_id, member_name, membership_id, issue_date, due_date, subtotal, discount, tax, total, status, note, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
-    [gymId, number, member.id, member.name, membership.id, t, dueDate ?? (start > t ? start : t), subtotal, disc, tax, total, total === 0 ? 'paid' : 'unpaid', note ?? null, now()],
-  );
-  for (const [description, amount] of items) {
-    await tx.q('INSERT INTO invoice_items (gym_id, invoice_id, description, amount) VALUES ($1, $2, $3, $4)', [gymId, invoice.id, description, amount]);
+  // Payment schedule: one invoice, or the total split into equal monthly instalments —
+  // each instalment is its own invoice with its own due date, so reminders, overdue
+  // status and payments work per instalment. The last one absorbs rounding.
+  const parts = total > 0 ? Math.min(Math.max(Math.round(instalments) || 1, 1), 12) : 1;
+  const firstDue = dueDate ?? (start > t ? start : t);
+  const share = (amount, i, used) => (i === parts - 1 ? money(amount - used) : money(amount / parts));
+  const invoices = [];
+  const used = { subtotal: 0, disc: 0, tax: 0 };
+  for (let i = 0; i < parts; i++) {
+    const part = { subtotal: share(subtotal, i, used.subtotal), disc: share(disc, i, used.disc), tax: share(tax, i, used.tax) };
+    used.subtotal += part.subtotal; used.disc += part.disc; used.tax += part.tax;
+    const partTotal = money(part.subtotal - part.disc + part.tax);
+    const number = `INV-${pad5(await nextSeq(tx, gymId, 'invoice'))}`;
+    const inv = await tx.one(
+      `INSERT INTO invoices (gym_id, number, member_id, member_name, membership_id, issue_date, due_date, subtotal, discount, tax, total, status, note, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+      [gymId, number, member.id, member.name, membership.id, t, addMonths(firstDue, i), part.subtotal, part.disc, part.tax, partTotal, partTotal === 0 ? 'paid' : 'unpaid', note ?? null, now()],
+    );
+    if (parts === 1) {
+      for (const [description, amount] of items) await tx.q('INSERT INTO invoice_items (gym_id, invoice_id, description, amount) VALUES ($1, $2, $3, $4)', [gymId, inv.id, description, amount]);
+    } else {
+      await tx.q('INSERT INTO invoice_items (gym_id, invoice_id, description, amount) VALUES ($1, $2, $3, $4)', [gymId, inv.id, `${items.map((x) => x[0]).join(' + ')} — instalment ${i + 1} of ${parts}`, part.subtotal]);
+    }
+    invoices.push(inv);
   }
+  const invoice = invoices[0];
+  const number = parts === 1 ? invoice.number : `${invoice.number} (1 of ${parts})`;
   // Extending a running membership keeps the original start date.
   await tx.q('UPDATE members SET plan_id = $1, start_date = $2, end_date = $3 WHERE id = $4 AND gym_id = $5',
     [plan.id, continuing && member.startDate && start > member.startDate ? member.startDate : start, end, member.id, gymId]);
-  if (total > 0) await notify(tx, gymId, member.id, 'invoice', `Invoice ${number}`, `${plan.name} — amount due ${total}. Due on ${invoice.dueDate}.`, `inv:${invoice.id}:created`);
-  return { membership, invoice };
+  if (total > 0) await notify(tx, gymId, member.id, 'invoice', `Invoice ${number}`, `${plan.name} — amount due ${invoice.total}. Due on ${invoice.dueDate}.`, `inv:${invoice.id}:created`);
+  return { membership, invoice, invoices };
+}
+
+// ---------- automatic renewal ----------
+/**
+ * For members who opted in, creates the next membership term and its invoice a few days
+ * before the current one ends. It does not collect money: the invoice goes through the
+ * normal reminders, and is paid online or at the desk. Runs at most once per term.
+ */
+export async function runAutoRenewals(db) {
+  const t = today();
+  const due = await db.q(
+    `SELECT m.id, m.gym_id, m.name, m.start_date, m.end_date, m.plan_id FROM members m JOIN gyms g ON g.id = m.gym_id JOIN plans p ON p.id = m.plan_id
+     WHERE m.auto_renew AND m.hold IS NULL AND g.status = 'active' AND p.active AND p.category <> 'Trial'
+       AND m.end_date >= $1::text AND m.end_date <= to_char((($1::text)::date + g.renew_days_before), 'YYYY-MM-DD')
+       AND NOT EXISTS (SELECT 1 FROM memberships x WHERE x.member_id = m.id AND x.start_date > m.end_date)`,
+    [t],
+  );
+  let created = 0;
+  for (const m of due) {
+    await db.tx(async (tx) => {
+      const plan = await tx.one('SELECT * FROM plans WHERE id = $1 AND gym_id = $2', [m.planId, m.gymId]);
+      const start = addDays(m.endDate, 1);
+      const { invoice } = await createMembership(tx, { gymId: m.gymId, member: m, plan, startDate: start, dueDate: start, note: 'Automatic renewal' });
+      await tx.q('INSERT INTO audit_logs (gym_id, user_name, action, detail, at) VALUES ($1, $2, $3, $4, $5)', [m.gymId, 'system', 'membership.auto_renewed', `${m.name}: ${plan.name}, invoice ${invoice.number}`, now()]);
+    });
+    created++;
+  }
+  return created;
 }
 
 const invoiceStatus = (total, paid) => (paid <= 0.005 ? (total <= 0.005 ? 'paid' : 'unpaid') : paid >= total - 0.005 ? 'paid' : 'partial');

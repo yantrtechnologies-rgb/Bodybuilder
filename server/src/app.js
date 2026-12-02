@@ -3,7 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hashPassword, verifyPassword, signToken, readToken, randomToken, decrypt, safeEqual, permsFor } from './auth.js';
+import { hashPassword, verifyPassword, signToken, readToken, randomToken, encrypt, decrypt, safeEqual, permsFor } from './auth.js';
+import { newSecret, verifyCode, otpauthUrl } from './totp.js';
+import { emailConfigured, sendEmail } from './mail.js';
 import { today, now, addDays } from './dates.js';
 import {
   HttpError, fail, str, num, money, toId, dateOr, toEmail, toPassword, toColor, toImage, slugify,
@@ -12,7 +14,16 @@ import {
 import gymRoutes from './routes-gym.js';
 import opsRoutes from './routes-ops.js';
 
-const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, gymId: u.gymId, memberId: u.memberId });
+const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, gymId: u.gymId, memberId: u.memberId, mfa: Boolean(u.totpEnabled) });
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
+/** Creates a single-use password reset token. Only its hash is stored. */
+export async function createResetToken(db, userId, hours, createdBy) {
+  const token = randomToken(32);
+  await db.q('INSERT INTO password_resets (user_id, token_hash, expires_at, created_by, created_at) VALUES ($1, $2, $3, $4, $5)',
+    [userId, sha256(token), new Date(Date.now() + hours * 36e5).toISOString(), createdBy, now()]);
+  return token;
+}
 const branding = (g) => g && ({ id: g.id, name: g.name, slug: g.slug, logo: g.logo, primaryColor: g.primaryColor, currency: g.currency, tagline: g.tagline });
 
 export function createApp(db) {
@@ -69,8 +80,42 @@ export function createApp(db) {
     throttle(key);
     const user = await db.one('SELECT * FROM users WHERE email = $1', [email]);
     if (!user || !user.active || !verifyPassword(String(req.body?.password ?? ''), user.salt, user.passwordHash)) fail(401, 'Incorrect email or password');
+    // Second step for accounts that turned on two-step login.
+    if (user.totpEnabled) {
+      if (!req.body?.code) return res.status(401).json({ error: 'Enter the 6-digit code from your authenticator app.', mfaRequired: true });
+      if (!verifyCode(decrypt(user.totpSecret), req.body.code)) return res.status(401).json({ error: 'That code is not correct. Try the current code.', mfaRequired: true });
+    }
     hits.delete(key);
     res.json({ token: signToken(user), ...(await loadSession(user)) });
+  });
+
+  // Forgotten password. The answer is the same whether or not the email exists.
+  api.post('/auth/forgot', async (req, res) => {
+    const email = toEmail(req.body?.email) ?? fail(400, 'Email is required');
+    throttle(`${req.ip}|forgot`, 5, 60 * 60_000);
+    const user = await db.one('SELECT u.*, g.name AS gym_name FROM users u LEFT JOIN gyms g ON g.id = u.gym_id WHERE u.email = $1 AND u.active', [email]);
+    if (user) {
+      const token = await createResetToken(db, user.id, 1, 'self-service');
+      const link = `${String(req.headers.origin || `${req.protocol}://${req.get('host')}`)}/reset?token=${token}`;
+      if (emailConfigured()) {
+        await sendEmail({ to: email, subject: 'Reset your password', text: `Hello ${user.name},\n\nUse this link to choose a new password. It works once and expires in 1 hour:\n${link}\n\nIf you did not ask for this, you can ignore this email.`, fromName: user.gymName })
+          .catch((err) => console.error('[mail] reset email failed:', err.message));
+      } else if (process.env.NODE_ENV !== 'production') console.log(`[dev] Password reset link for ${email}: ${link}`);
+    }
+    res.json({ success: true, emailConfigured: emailConfigured() });
+  });
+
+  api.post('/auth/reset', async (req, res) => {
+    throttle(`${req.ip}|reset`, 10);
+    const password = toPassword(req.body?.password);
+    const row = await db.one('SELECT * FROM password_resets WHERE token_hash = $1', [sha256(String(req.body?.token ?? ''))]);
+    if (!row || row.usedAt || row.expiresAt < now()) fail(400, 'This reset link is no longer valid. Ask for a new one.');
+    const { hash, salt } = hashPassword(password);
+    await db.tx(async (tx) => {
+      await tx.q('UPDATE users SET password_hash = $1, salt = $2 WHERE id = $3', [hash, salt, row.userId]);
+      await tx.q('UPDATE password_resets SET used_at = $1 WHERE user_id = $2 AND used_at IS NULL', [now(), row.userId]);
+    });
+    res.json({ success: true });
   });
 
   // Members activate their own login, but only for an email a gym has already put on a member record.
@@ -209,6 +254,26 @@ export function createApp(db) {
     res.json({ token: signToken({ ...req.user, passwordHash: hash }) });
   });
 
+  // ---- two-step login (authenticator app) ----
+  api.post('/auth/mfa/setup', async (req, res) => {
+    if (req.user.totpEnabled) fail(400, 'Two-step login is already on');
+    const secret = newSecret();
+    await db.q('UPDATE users SET totp_secret = $1 WHERE id = $2', [encrypt(secret), req.user.id]);
+    res.json({ secret, url: otpauthUrl(secret, req.user.email, (await platformSettings(db)).platformName) });
+  });
+  api.post('/auth/mfa/enable', async (req, res) => {
+    if (!req.user.totpSecret || !verifyCode(decrypt(req.user.totpSecret), req.body?.code)) fail(400, 'That code is not correct. Check the time on your phone and try the current code.');
+    await db.q('UPDATE users SET totp_enabled = TRUE WHERE id = $1', [req.user.id]);
+    await audit(db, req, 'account.mfa_enabled');
+    res.json({ success: true });
+  });
+  api.post('/auth/mfa/disable', async (req, res) => {
+    if (!verifyPassword(String(req.body?.password ?? ''), req.user.salt, req.user.passwordHash)) fail(400, 'Password is incorrect');
+    await db.q('UPDATE users SET totp_enabled = FALSE, totp_secret = NULL WHERE id = $1', [req.user.id]);
+    await audit(db, req, 'account.mfa_disabled');
+    res.json({ success: true });
+  });
+
   // ================= platform (SaaS super administrator) =================
   // Only aggregates about gyms are exposed here — never a gym's members, invoices or files.
   const platform = express.Router();
@@ -236,6 +301,15 @@ export function createApp(db) {
     await db.q('UPDATE gyms SET status = $1, saas_plan_id = $2, subscription_ends = $3 WHERE id = $4', [status, planId, dateOr(b.subscriptionEnds, g.subscriptionEnds), id]);
     await audit(db, req, 'platform.gym_updated', `${g.name}: status ${status}, plan #${planId}`);
     res.json({ success: true });
+  });
+
+  // Support: a one-time link for a gym owner who is locked out. Also clears their two-step login.
+  platform.post('/gyms/:id/owner-reset', async (req, res) => {
+    const owner = await db.one("SELECT u.id, u.name, g.name AS gym_name FROM users u JOIN gyms g ON g.id = u.gym_id WHERE u.gym_id = $1 AND u.role = 'owner' ORDER BY u.id LIMIT 1", [toId(req.params.id)]) ?? fail(404, 'Gym owner not found');
+    await db.q('UPDATE users SET totp_enabled = FALSE, totp_secret = NULL WHERE id = $1', [owner.id]);
+    const token = await createResetToken(db, owner.id, 24, req.user.name);
+    await audit(db, req, 'platform.owner_reset_link', `${owner.gymName}: ${owner.name}`);
+    res.status(201).json({ token, name: owner.name });
   });
 
   // Record a SaaS subscription payment (kept entirely separate from the gyms' own member collections).

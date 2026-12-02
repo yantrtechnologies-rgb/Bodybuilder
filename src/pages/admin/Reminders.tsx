@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { BellRing, Megaphone, RefreshCw } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useApi, useToast } from '../../lib/ctx';
-import type { Notice } from '../../lib/types';
+import type { GymSettings, Notice } from '../../lib/types';
 import { fmtDateTime } from '../../lib/utils';
 import { Badge, Button, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Segmented } from '../../components/ui';
 
@@ -14,6 +14,7 @@ const KINDS: Record<string, [string, 'warn' | 'bad' | 'ok' | 'info' | 'accent' |
 export default function Reminders() {
   const toast = useToast();
   const { data, error, loading, reload } = useApi<Notice[]>('/notifications');
+  const gym = useApi<GymSettings>('/gym');
   const [filter, setFilter] = useState('all');
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ title: '', body: '' });
@@ -21,7 +22,7 @@ export default function Reminders() {
 
   const runNow = async () => {
     setBusy(true);
-    try { const r = await api.post<{ created: number }>('/reminders/run'); toast(r.created ? `${r.created} new reminder${r.created > 1 ? 's' : ''} sent` : 'Everything is already up to date'); reload(); } catch (e) { toast((e as Error).message, 'bad'); } finally { setBusy(false); }
+    try { const r = await api.post<{ created: number; renewed: number; email: { sent: number; failed: number } }>('/reminders/run'); toast(r.created || r.renewed || r.email.sent ? `${r.created} new reminder${r.created === 1 ? '' : 's'}${r.renewed ? ` · ${r.renewed} renewal invoice${r.renewed === 1 ? '' : 's'}` : ''}${r.email.sent ? ` · ${r.email.sent} email${r.email.sent === 1 ? '' : 's'} sent` : ''}` : 'Everything is already up to date'); reload(); } catch (e) { toast((e as Error).message, 'bad'); } finally { setBusy(false); }
   };
   const announce = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,8 +41,8 @@ export default function Reminders() {
         </>} />
 
       <div className="card mb-4 border-info/25 p-4 text-sm text-muted">
-        Reminders run automatically every hour and each one is sent only once. They are delivered <span className="text-ink">inside the member app</span>.
-        WhatsApp, SMS and email delivery are not connected yet — they need a provider account (WhatsApp Business API, an SMS gateway with DLT registration, or an email service). The schedule is set in Settings.
+        Reminders run automatically every hour and each one is sent only once. They are delivered <span className="text-ink">inside the member app</span>{gym.data?.emailConfigured ? <> and <span className="text-ink">by email</span> to members who have an email address</> : null}.
+        {gym.data?.emailConfigured ? ' WhatsApp and SMS are not connected yet.' : ' Email, WhatsApp and SMS delivery are not connected on this platform yet — each needs a provider account.'} The schedule is set in Settings.
       </div>
 
       <div className="mb-4"><Segmented value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'reminders', label: 'Reminders' }, { value: 'payment', label: 'Receipts' }, { value: 'announcement', label: 'Announcements' }]} /></div>
@@ -56,7 +57,7 @@ export default function Reminders() {
                   <p className="text-sm font-medium">{n.memberName ?? 'Member'} <span className="font-normal text-muted">· {n.title}</span></p>
                   <p className="mt-0.5 text-sm text-muted">{n.body}</p>
                 </div>
-                <div className="flex items-center gap-2"><Badge tone={tone}>{label}</Badge><span className="whitespace-nowrap text-xs text-muted">{fmtDateTime(n.createdAt)}{n.readAt ? ' · read' : ''}</span></div>
+                <div className="flex items-center gap-2"><Badge tone={tone}>{label}</Badge><span className="whitespace-nowrap text-xs text-muted">{fmtDateTime(n.createdAt)}{n.readAt ? ' · read' : ''}</span>{n.emailStatus && <span title={n.emailError ?? undefined}><Badge tone={n.emailStatus === 'sent' ? 'ok' : n.emailStatus === 'failed' ? 'bad' : 'muted'}>Email {n.emailStatus}</Badge></span>}</div>
               </li>
             );
           })}

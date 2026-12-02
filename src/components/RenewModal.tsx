@@ -20,6 +20,7 @@ export default function RenewModal({ member, onClose, onDone }: { member: Member
   const [paid, setPaid] = useState('');
   const [method, setMethod] = useState('Cash');
   const [reference, setReference] = useState('');
+  const [parts, setParts] = useState(1);
   const [busy, setBusy] = useState(false);
 
   const continuing = Boolean(member?.endDate && member.endDate >= today());
@@ -31,7 +32,7 @@ export default function RenewModal({ member, onClose, onDone }: { member: Member
     setPlanId(first?.id ?? '');
     setStartDate(member.endDate && member.endDate >= today() ? addDays(member.endDate, 1) : today());
     setAdmission(!member.planId && (first?.admissionFee ?? 0) > 0);
-    setDiscount(''); setReference(''); setMethod('Cash');
+    setDiscount(''); setReference(''); setMethod('Cash'); setParts(1);
   }, [member, active]);
 
   const subtotal = plan ? plan.price + (admission ? plan.admissionFee : 0) : 0;
@@ -39,13 +40,14 @@ export default function RenewModal({ member, onClose, onDone }: { member: Member
   const tax = plan ? Math.round((subtotal - disc) * plan.taxPercent) / 100 : 0;
   const total = Math.round((subtotal - disc + tax) * 100) / 100;
   const end = plan && startDate ? periodEnd(startDate, plan.durationValue, plan.durationUnit) : null;
-  useEffect(() => { setPaid(total ? String(total) : ''); }, [total]);
+  const firstPart = parts > 1 ? Math.round((total / parts) * 100) / 100 : total;
+  useEffect(() => { setPaid(total ? String(firstPart) : ''); }, [total, firstPart]);
 
   const submit = async () => {
     if (!member || !plan) return;
     setBusy(true);
     try {
-      await api.post(`/members/${member.id}/memberships`, { planId: plan.id, startDate, includeAdmission: admission, discount: disc, amountPaid: Number(paid) || 0, method, reference });
+      await api.post(`/members/${member.id}/memberships`, { planId: plan.id, startDate, includeAdmission: admission, discount: disc, amountPaid: Number(paid) || 0, method, reference, instalments: parts });
       const due = total - (Number(paid) || 0);
       toast(`${member.name} is on ${plan.name} until ${fmtDate(end)}${due > 0.005 ? ` · ${money(due)} still due` : ''}`);
       onDone();
@@ -61,7 +63,7 @@ export default function RenewModal({ member, onClose, onDone }: { member: Member
     <Modal
       open={Boolean(member)} onClose={onClose}
       title={member?.planId ? `Renew — ${member.name}` : `Start membership — ${member?.name ?? ''}`}
-      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={submit} disabled={busy || !plan || (Number(paid) || 0) > total + 0.005}>{busy ? 'Saving…' : 'Create invoice'}</Button></>}
+      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={submit} disabled={busy || !plan || (Number(paid) || 0) > total + 0.005}>{busy ? 'Saving…' : parts > 1 ? `Create ${parts} invoices` : 'Create invoice'}</Button></>}
     >
       {active.length === 0 ? (
         <p className="text-sm text-muted">There are no active plans yet. The gym owner can add them in Settings.</p>
@@ -98,7 +100,13 @@ export default function RenewModal({ member, onClose, onDone }: { member: Member
 
           {total > 0 && (
             <>
-              <Field label={`Received now (${currency})`} hint="0 = pay later · less than the total = part payment">
+              <Field label="Payment schedule" className="col-span-2" hint={parts > 1 ? `${parts} invoices of about ${money(firstPart)}, due one month apart starting on the start date. Each gets its own reminders.` : undefined}>
+                <select className="input" value={parts} onChange={(e) => setParts(Number(e.target.value))}>
+                  <option value={1}>Single payment</option>
+                  {[2, 3, 4, 6, 12].map((n) => <option key={n} value={n}>{n} monthly instalments</option>)}
+                </select>
+              </Field>
+              <Field label={`Received now (${currency})`} hint={parts > 1 ? 'Applied to the instalments in order' : '0 = pay later · less than the total = part payment'}>
                 <input type="number" min="0" max={total} inputMode="decimal" className="input" value={paid} onChange={(e) => setPaid(e.target.value)} />
               </Field>
               <Field label="Paid by">

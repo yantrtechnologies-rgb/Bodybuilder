@@ -31,7 +31,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     setToken(null);
     window.dispatchEvent(new Event('bodybuilder:signed-out'));
   }
-  if (!res.ok) throw new Error(data?.error || 'Something went wrong. Please try again.');
+  // Extra fields the server sends with an error (e.g. mfaRequired) travel on the Error object.
+  if (!res.ok) throw Object.assign(new Error(data?.error || 'Something went wrong. Please try again.'), data && typeof data === 'object' ? { ...data, error: undefined } : {});
   return data as T;
 }
 

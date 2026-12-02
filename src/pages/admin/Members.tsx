@@ -278,6 +278,14 @@ function MemberPanel({ id, onClose, onChanged, onEdit, listVersion }: { id: numb
 
             {can('members.write') && (
               <>
+                {m.planId && can('billing.write') && (
+                  <Section title="Automatic renewal">
+                    <label className="flex items-start gap-3 text-sm">
+                      <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--color-accent)]" checked={m.autoRenew} onChange={(e) => run(() => api.put(`/members/${id}`, { autoRenew: e.target.checked }), e.target.checked ? 'Automatic renewal on' : 'Automatic renewal off')} />
+                      <span>Create the next {m.planName} invoice automatically<span className="block text-xs text-muted">A few days before expiry the next term and its invoice are created at the plan's current price. The member is reminded and pays online or at the desk — no money is taken automatically.</span></span>
+                    </label>
+                  </Section>
+                )}
                 <Section title="Membership hold">
                   <div className="flex flex-wrap gap-2">
                     {m.hold

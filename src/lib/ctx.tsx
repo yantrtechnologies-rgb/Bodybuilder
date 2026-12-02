@@ -13,7 +13,7 @@ interface AuthValue {
   /** Permission check that mirrors the server's role table (the server is still the one that enforces it). */
   can: (perm: string) => boolean;
   has: (feature: string) => boolean;
-  login: (email: string, password: string) => Promise<User>;
+  login: (email: string, password: string, code?: string) => Promise<User>;
   activate: (email: string, password: string) => Promise<User>;
   adopt: (session: Session & { token: string }) => User;
   refresh: () => Promise<void>;
@@ -93,7 +93,7 @@ export function Providers({ children }: { children: ReactNode }) {
       setSession({ user: s.user, gym: s.gym, perms: s.perms, features: s.features });
       return s.user;
     };
-    const start = async (path: string, email: string, password: string) => adopt(await api.post<Session & { token: string }>(path, { email, password }));
+    const start = async (path: string, email: string, password: string, code?: string) => adopt(await api.post<Session & { token: string }>(path, { email, password, code }));
     const perms = session?.perms ?? [];
     return {
       user: session?.user ?? null,
@@ -101,7 +101,7 @@ export function Providers({ children }: { children: ReactNode }) {
       ready,
       can: (perm) => perms.includes('*') || perms.includes(perm),
       has: (feature) => (session?.features ?? []).includes(feature),
-      login: (email, password) => start('/auth/login', email, password),
+      login: (email, password, code) => start('/auth/login', email, password, code),
       activate: (email, password) => start('/auth/activate', email, password),
       adopt,
       refresh,

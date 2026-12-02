@@ -35,7 +35,7 @@ On the sign-in page (local development only) there are one-tap buttons for each 
 npm test
 ```
 
-13 end-to-end API tests on a throwaway database: two-gym onboarding and branding, cross-gym access attempts, invoices, part payments, refunds, role limits, check-in rules, duplicate payment webhooks, reminder de-duplication, lead conversion, subscription limits/upgrades/expiry, and plan-price history.
+19 end-to-end API tests on a throwaway database: two-gym onboarding and branding, cross-gym access attempts, invoices, part payments, refunds, role limits, check-in rules, duplicate payment webhooks, reminder de-duplication, lead conversion, subscription limits/upgrades/expiry, plan-price history, instalments, automatic renewal, password reset, two-step login, email delivery and retry, and data export.
 
 ## Production
 
@@ -52,7 +52,9 @@ One Node process serves the API and the built web app on `PORT`. With `DATABASE_
 - **Roles** — owner, manager, receptionist, trainer, member. Enforced on the server (`server/src/auth.js`), mirrored in the UI.
 - **Billing** — assigning a plan creates a membership (with a price snapshot) and an invoice. Payments, part payments and refunds are separate ledger rows; "collected" on the dashboard is payments minus refunds.
 - **Online payments** — each gym connects its own Razorpay account. An invoice is marked paid only by Razorpay's signed webhook, and a repeated webhook cannot create a second payment.
-- **Reminders** — an hourly job creates payment and expiry reminders, each exactly once, delivered inside the member app.
+- **Billing schedules** — a plan can be paid in 2–12 monthly instalments (one invoice each). Members who opt in get their next term and invoice created automatically a few days before expiry.
+- **Reminders** — an hourly job creates payment and expiry reminders, each exactly once, delivered inside the member app and, when an email provider is configured, by email with retries.
+- **Accounts** — optional two-step login (authenticator app) for every account; forgotten passwords are reset with single-use links.
 - **Check-in** — front desk (search, membership ID, or card scan) or the member scanning the gym's entrance QR. Expired, frozen, suspended and (optionally) overdue members are refused; overrides are audited.
 - **Branding** — each gym's name, logo and colour are applied across its workspace, member app, invoices and public page.
 

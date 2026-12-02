@@ -303,6 +303,35 @@ CREATE TABLE IF NOT EXISTS workouts (
   member_id INTEGER REFERENCES members(id) ON DELETE CASCADE
 );
 
+-- ---- added after the first release: columns are added in place so existing databases upgrade on start ----
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT;            -- encrypted
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS auto_renew BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE gyms ADD COLUMN IF NOT EXISTS renew_days_before INTEGER NOT NULL DEFAULT 3;
+
+CREATE TABLE IF NOT EXISTS password_resets (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,   -- only a hash is stored; the link itself is shown or emailed once
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS deliveries (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  notification_id INTEGER NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL,             -- email
+  recipient TEXT NOT NULL,
+  status TEXT NOT NULL,              -- queued | sent | failed
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  updated_at TEXT NOT NULL,
+  UNIQUE (notification_id, channel)
+);
+
 CREATE TABLE IF NOT EXISTS dismissed_signals (
   gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
   signal_id TEXT NOT NULL,
