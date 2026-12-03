@@ -53,6 +53,7 @@ One Node process serves the API and the built web app on `PORT`; a `Dockerfile` 
 - **Roles** — owner, manager, receptionist, trainer, member. Enforced on the server (`server/src/auth.js`), mirrored in the UI.
 - **Billing** — assigning a plan creates a membership (with a price snapshot) and an invoice. Payments, part payments and refunds are separate ledger rows; "collected" on the dashboard is payments minus refunds.
 - **Online payments** — each gym connects its own Razorpay account. An invoice is marked paid only by Razorpay's signed webhook, and a repeated webhook cannot create a second payment. Gyms pay for their own plan the same way, on the platform's Razorpay account (`PLATFORM_RZP_*`). Steps: [docs/PAYMENTS.md](docs/PAYMENTS.md).
+- **User guide** — how owners, receptionists, trainers and members use the app, with screenshots: [docs/manual/Bodybuilder-User-Guide.pdf](docs/manual/Bodybuilder-User-Guide.pdf) (web version: `docs/manual/index.html`).
 - **Billing schedules** — a plan can be paid in 2–12 monthly instalments (one invoice each). Members who opt in get their next term and invoice created automatically a few days before expiry.
 - **Reminders** — an hourly job creates payment and expiry reminders, each exactly once, delivered inside the member app and, when configured, by email, by WhatsApp and by SMS (fixed approved templates, to members who agreed) with retries.
 - **Accounts** — optional two-step login (authenticator app) for every account; forgotten passwords are reset with single-use links.
