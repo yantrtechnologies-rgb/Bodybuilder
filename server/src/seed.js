@@ -21,12 +21,20 @@ const PRO = ['leads', 'online_payments', 'coaching', 'reports', 'bulk_import', '
 /** Monthly and yearly price of each built-in plan, in rupees. Set 3 December 2026. */
 const PRICES = { starter: [1499, 11999], professional: [2999, 28999], premium: [6999, 66999] };
 
+/** Member and staff-login limits of the built-in plans. Set 3 December 2026. Premium stays unlimited. */
+const LIMITS = { starter: [100, 4], professional: [400, 10] };
+
 /** Brings plans created by an earlier version up to date with features added since. Runs once per version. */
 export async function upgrade(db) {
   // Price change of 3 December 2026, applied once to the built-in plans. Later edits in the Platform console are kept.
   if (!(await db.one("SELECT 1 AS x FROM platform_settings WHERE key = 'pricesV2'"))) {
     for (const [code, [monthly, yearly]] of Object.entries(PRICES)) await db.q('UPDATE saas_plans SET price_monthly = $1, price_yearly = $2 WHERE code = $3', [monthly, yearly, code]);
     await db.q("INSERT INTO platform_settings (key, value) VALUES ('pricesV2', 'done') ON CONFLICT (key) DO NOTHING");
+  }
+  // Limit change of 3 December 2026, applied once to the built-in plans. Later edits in the Platform console are kept.
+  if (!(await db.one("SELECT 1 AS x FROM platform_settings WHERE key = 'limitsV2'"))) {
+    for (const [code, [members, staff]] of Object.entries(LIMITS)) await db.q('UPDATE saas_plans SET max_members = $1, max_staff = $2 WHERE code = $3', [members, staff, code]);
+    await db.q("INSERT INTO platform_settings (key, value) VALUES ('limitsV2', 'done') ON CONFLICT (key) DO NOTHING");
   }
   if (await db.one("SELECT 1 AS x FROM platform_settings WHERE key = 'featuresV4'")) return;
   const all = FEATURES.map((f) => f.key);
@@ -58,8 +66,8 @@ export async function seed(db) {
     await tx.q('INSERT INTO users (name, email, password_hash, salt, role, created_at) VALUES ($1, $2, $3, $4, $5, $6)', ['Platform Admin', adminEmail, adminPw.hash, adminPw.salt, 'super_admin', now()]);
     const saas = {};
     for (const [i, [code, name, monthly, yearly, members, staff, features]] of [
-      ['starter', 'Starter', ...PRICES.starter, 150, 3, []],
-      ['professional', 'Professional', ...PRICES.professional, 600, 10, PRO],
+      ['starter', 'Starter', ...PRICES.starter, ...LIMITS.starter, []],
+      ['professional', 'Professional', ...PRICES.professional, ...LIMITS.professional, PRO],
       ['premium', 'Premium', ...PRICES.premium, null, null, all],
     ].entries()) {
       saas[code] = (await tx.one('INSERT INTO saas_plans (code, name, price_monthly, price_yearly, max_members, max_staff, features, sort) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id', [code, name, monthly, yearly, members, staff, JSON.stringify(features), i])).id;
