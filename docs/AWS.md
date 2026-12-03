@@ -18,7 +18,7 @@ The app was written so that moving to AWS is configuration, not a rewrite. This 
 
 ## What changes on the day (small, known pieces)
 
-1. **Email through SES** — not done yet, by your choice. It is one function to change: `sendEmail()` in `server/src/mail.js` currently calls Resend; the SES version uses the AWS SDK (`@aws-sdk/client-sesv2`) with the container's IAM role, so no keys. You will need a verified sending domain and to ask AWS to move the SES account out of its sandbox.
+1. **Email through SES** — done on 3 Dec 2026. `sendEmail()` in `server/src/mail.js` uses the AWS SDK (`@aws-sdk/client-sesv2`) with the server's IAM role, so no keys. `xolnet.in` is the sending domain in SES (Sydney), verified by three DKIM records in MilesWeb DNS; the sender is the `EMAIL_FROM` setting. Until AWS moves the SES account out of its sandbox, mail only reaches verified addresses.
 2. **Images** — logos and profile photos are small (resized in the browser) and are stored in the database today. That is fine for a pilot. For scale, move them to S3 behind CloudFront; the image fields then hold a URL instead of the picture. This touches the two upload handlers only.
 3. **Database row security** — tenant isolation is enforced in the application and covered by tests. On RDS, add PostgreSQL row-level security as a second line of defence before holding real customer data.
 4. **Backups** — switch on RDS automated backups (point-in-time recovery) and rehearse one restore. Left out for now at your request.

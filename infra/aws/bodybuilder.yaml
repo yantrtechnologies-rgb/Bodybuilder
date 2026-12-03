@@ -77,6 +77,11 @@ Resources:
                 Effect: Allow
                 Action: s3:ListBucket
                 Resource: !GetAtt BackupBucket.Arn
+              # Email goes out through SES from the verified address in EMAIL_FROM
+              - Sid: SendEmail
+                Effect: Allow
+                Action: ses:SendEmail
+                Resource: '*'
               - Sid: SendSms
                 Effect: Allow
                 Action: sms-voice:SendTextMessage

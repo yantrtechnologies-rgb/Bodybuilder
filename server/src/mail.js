@@ -1,21 +1,37 @@
-// Outgoing email. Uses the Resend HTTP API when RESEND_API_KEY and EMAIL_FROM are set.
+// Outgoing email through Amazon SES, sent from the address in EMAIL_FROM. On AWS the server's own role
+// is the credential, so there is no key to keep. (RESEND_API_KEY, if set, sends through Resend instead.)
 // Nothing is ever reported as sent unless the provider accepted it.
 import { now } from './dates.js';
 
 let transport = null; // tests can inject one with setMailer()
 export const setMailer = (fn) => { transport = fn; };
 
-export const emailConfigured = () => Boolean(transport || (process.env.RESEND_API_KEY && process.env.EMAIL_FROM));
+const env = (k) => (process.env[k] || '').trim();
+export const emailConfigured = () => Boolean(transport || env('EMAIL_FROM'));
 
+let ses = null; // created on first use
 export async function sendEmail({ to, subject, text, fromName }) {
   if (transport) return transport({ to, subject, text, fromName });
   if (!emailConfigured()) throw new Error('Email is not configured');
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: `${(fromName || 'Bodybuilder').replace(/[<>"]/g, '')} <${process.env.EMAIL_FROM}>`, to: [to], subject, text }),
-  });
-  if (!res.ok) throw new Error(`Email provider answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const from = `${(fromName || 'Bodybuilder').replace(/[<>"\r\n]/g, '')} <${env('EMAIL_FROM')}>`;
+  if (env('RESEND_API_KEY')) {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env('RESEND_API_KEY')}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from, to: [to], subject, text }),
+    });
+    if (!res.ok) throw new Error(`Email provider answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return;
+  }
+  if (!ses) {
+    const sdk = await import('@aws-sdk/client-sesv2');
+    ses = { client: new sdk.SESv2Client({ region: env('EMAIL_AWS_REGION') || env('AWS_REGION') || 'ap-southeast-2' }), Send: sdk.SendEmailCommand };
+  }
+  await ses.client.send(new ses.Send({
+    FromEmailAddress: from, Destination: { ToAddresses: [to] },
+    ...(env('EMAIL_REPLY_TO') ? { ReplyToAddresses: [env('EMAIL_REPLY_TO')] } : {}),
+    Content: { Simple: { Subject: { Data: subject, Charset: 'UTF-8' }, Body: { Text: { Data: text, Charset: 'UTF-8' } } } },
+  }));
 }
 
 const MAX_ATTEMPTS = 3;
