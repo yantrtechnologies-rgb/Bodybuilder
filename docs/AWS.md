@@ -52,7 +52,16 @@ Everything is in one template: `infra/aws/bodybuilder.yaml`.
 4. A few minutes after the record is live, open https://bodybuilder.xolnet.in. The first admin password is in Systems Manager → Parameter Store → `/bodybuilder/admin-password`; change it after signing in.
 5. To release a new version: push to GitHub, then run `/usr/local/bin/bodybuilder-update` on the server (Session Manager or Run Command).
 
-Limits of this layout, accepted for a pilot: one server means a short outage during updates or if the server fails; the database lives on the server disk and **has no backups yet** (parked); moving to RDS and App Runner later is a database dump and restore plus the settings below.
+Limits of this layout, accepted for a pilot: one server means a short outage during updates or if the server fails; the database lives on the server disk (backed up nightly, see below); moving to RDS and App Runner later is a database dump and restore plus the settings below.
+
+## Backups (set up 3 December 2026)
+
+- **What:** a full database dump every night at 02:00 India time, checked for readability, copied to a private, encrypted S3 bucket (stack output `BackupBucket`, folder `db/`). The last three are also kept on the server in `/var/backups/bodybuilder`.
+- **Kept for:** 35 days, then removed automatically. So up to one day of data can be lost if the server disk fails.
+- **Schedule:** Systems Manager → State Manager → `bodybuilder-nightly-backup`, which runs `infra/aws/backup.sh`. Its run history shows whether each night succeeded. Nothing alerts you if a night fails; look there now and then.
+- **Rehearsed:** on 3 December 2026 the first backup was restored into a scratch database with `infra/aws/restore-test.sh` and matched the live row counts. Run it again after big changes: `bash /opt/bodybuilder/app/infra/aws/restore-test.sh <bucket> ap-southeast-2` (it never touches the live database).
+- **Real restore:** stop the app (`systemctl stop bodybuilder`), download the chosen dump from the bucket, `pg_restore --clean --if-exists --no-owner --role=bodybuilder -d bodybuilder <file>` as the postgres user, start the app. The `AUTH_SECRET` in Parameter Store must be the one in use when the backup was taken, or saved payment-gateway secrets cannot be read.
+- **Not covered:** the server itself (rebuilt from the template) and the secrets (already in Parameter Store). The bucket is kept even if the stack is deleted.
 
 ## Later, on the paid plan
 

@@ -63,7 +63,7 @@ Support tickets (§24), light mode and Hindi/Odia (§26), and the 20 pre-develop
 - Live Razorpay test-mode run; SES email; first real WhatsApp message against Meta's test number; first real SMS once DLT registration is done.
 - Database row-level security as a second line of defence.
 - Make two-step login mandatory for owners and the platform admin; add backup codes.
-- Automated backups and one rehearsed restore.
+- Backups: done on the live server (nightly to S3, restore rehearsed 3 Dec 2026; see `AWS.md`). Still open: an alert when a night fails.
 - Member data deletion workflow and retention policy; DPDP Act review of consent wording.
 - Independent security test.
 - The larger screens load as one 1 MB script; split it for slower phones.
