@@ -109,7 +109,10 @@ const OPEN_MANDATE = "status IN ('created', 'active', 'pending', 'halted', 'paus
 const TERMS = { monthly: 120, yearly: 10 }; // how many debits one mandate covers: ten years either way
 
 /** The gym's current mandate, if any: the newest one that is not cancelled or finished. */
-export const currentMandate = (db, gymId) => db.one(`SELECT m.id, m.cycle, m.amount, m.status, m.first_charge, m.url, m.created_at, sp.name AS plan_name FROM saas_mandates m JOIN saas_plans sp ON sp.id = m.plan_id WHERE m.gym_id = $1 AND ${OPEN_MANDATE} ORDER BY m.id DESC LIMIT 1`, [gymId]);
+/** The key id is public: the browser needs it to open Razorpay's approval window. The secret never leaves the server. */
+export const subscriptionPublicKey = () => env('PLATFORM_RZP_KEY_ID') || null;
+
+export const currentMandate = (db, gymId) => db.one(`SELECT m.id, m.subscription_id, m.cycle, m.amount, m.status, m.first_charge, m.url, m.created_at, sp.name AS plan_name FROM saas_mandates m JOIN saas_plans sp ON sp.id = m.plan_id WHERE m.gym_id = $1 AND ${OPEN_MANDATE} ORDER BY m.id DESC LIMIT 1`, [gymId]);
 
 /**
  * Creates a mandate for the gym owner to approve. Nothing changes for the gym here: the plan is extended only
@@ -138,7 +141,7 @@ export async function createMandate(db, { gym, plan, cycle, amount, userName }) 
   if (!sub.short_url) throw new HttpError(502, 'The payment gateway did not return an approval page.');
   await db.q('INSERT INTO saas_mandates (gym_id, plan_id, cycle, amount, subscription_id, url, first_charge, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)',
     [gym.id, plan.id, cycle, amount, sub.id, sub.short_url, firstCharge, userName, now()]);
-  return { url: sub.short_url, firstCharge };
+  return { url: sub.short_url, subscriptionId: sub.id, firstCharge };
 }
 
 /** Cancels the gym's mandate at Razorpay, so no further debit happens. The time already paid for stays. */

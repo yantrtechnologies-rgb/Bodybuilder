@@ -362,6 +362,22 @@ function DeviceKey({ set, onDone }: { set: boolean; onDone: () => void }) {
   );
 }
 
+type RazorpayCheckout = new (options: Record<string, unknown>) => { open: () => void };
+let checkoutLoading: Promise<RazorpayCheckout> | null = null;
+/** Loads Razorpay's checkout script once. */
+function loadCheckout(): Promise<RazorpayCheckout> {
+  const w = window as unknown as { Razorpay?: RazorpayCheckout };
+  if (w.Razorpay) return Promise.resolve(w.Razorpay);
+  checkoutLoading ??= new Promise<RazorpayCheckout>((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    s.onload = () => (w.Razorpay ? resolve(w.Razorpay) : reject(new Error('checkout')));
+    s.onerror = () => { checkoutLoading = null; s.remove(); reject(new Error('checkout')); };
+    document.head.appendChild(s);
+  });
+  return checkoutLoading;
+}
+
 /** Pay for the subscription online, once or by autopay. The plan is extended only when the payment gateway confirms a payment. */
 function PayOnline({ sub, reload }: { sub: GymSettings['subscription']; reload: () => void }) {
   const toast = useToast();
@@ -380,6 +396,31 @@ function PayOnline({ sub, reload }: { sub: GymSettings['subscription']; reload: 
     try {
       const { url } = await api.post<{ url: string }>(path, { planId: chosen.id, cycle: period });
       window.location.href = url;
+    } catch (err) {
+      toast((err as Error).message, 'bad');
+      setBusy('');
+    }
+  };
+  // Approve the mandate in Razorpay's window on top of this page, so the owner is back here when it is done.
+  // Razorpay's own hosted page has no way back, so it is only the fallback when the window cannot load.
+  const approve = async (subscriptionId: string, url: string) => {
+    try {
+      if (!sub.payKeyId) throw new Error('no key');
+      const Checkout = await loadCheckout();
+      new Checkout({
+        key: sub.payKeyId, subscription_id: subscriptionId, name: 'Bodybuilder', description: 'Autopay for your plan',
+        handler: () => { toast('Autopay approved'); setBusy(''); reload(); window.setTimeout(reload, 5000); window.setTimeout(reload, 15000); },
+        modal: { ondismiss: () => { setBusy(''); reload(); } },
+      }).open();
+    } catch {
+      window.location.href = url;
+    }
+  };
+  const startAutopay = async () => {
+    setBusy('auto');
+    try {
+      const out = await api.post<{ url: string; subscriptionId: string }>('/gym/subscription/autopay', { planId: chosen.id, cycle: period });
+      await approve(out.subscriptionId, out.url);
     } catch (err) {
       toast((err as Error).message, 'bad');
       setBusy('');
@@ -409,7 +450,7 @@ function PayOnline({ sub, reload }: { sub: GymSettings['subscription']; reload: 
             {auto.status === 'paused' && 'No money is taken while autopay is paused.'}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            {auto.status === 'created' && <a className="btn btn-primary" href={auto.url}>Continue to approve</a>}
+            {auto.status === 'created' && <Button onClick={() => { setBusy('auto'); approve(auto.subscriptionId, auto.url); }} disabled={busy !== ''}>Continue to approve</Button>}
             <Button variant="outline" onClick={cancel} disabled={busy !== ''}>{busy === 'cancel' ? 'Stopping…' : auto.status === 'created' ? 'Withdraw' : 'Stop autopay'}</Button>
           </div>
         </div>
@@ -420,7 +461,7 @@ function PayOnline({ sub, reload }: { sub: GymSettings['subscription']; reload: 
           <Field label="Plan"><select className="input" value={chosen.id} onChange={(e) => setPlan(Number(e.target.value))}>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
           <Field label="Billing"><select className="input" value={period} onChange={(e) => setPeriod(e.target.value)}><option value="monthly">Monthly — {rupees(chosen.priceMonthly)}</option><option value="yearly">Yearly — {rupees(chosen.priceYearly)}</option></select></Field>
           <Button onClick={() => go('/gym/subscription/pay-link', 'pay')} disabled={busy !== '' || !(price > 0)}>{busy === 'pay' ? 'Opening payment page…' : `Pay ${rupees(price)} once`}</Button>
-          {(!auto || auto.status === 'created') && <Button variant="outline" onClick={() => go('/gym/subscription/autopay', 'auto')} disabled={busy !== '' || !(price > 0)}>{busy === 'auto' ? 'Opening approval page…' : `Pay automatically every ${every}`}</Button>}
+          {(!auto || auto.status === 'created') && <Button variant="outline" onClick={startAutopay} disabled={busy !== '' || !(price > 0)}>{busy === 'auto' ? 'Opening approval page…' : `Pay automatically every ${every}`}</Button>}
         </div>
         <p className="mt-3 text-xs text-muted">You pay on Razorpay's secure page. <span className="text-ink">Pay once</span> extends your plan by one {every} from its current end date as soon as the payment is confirmed, usually within a minute.{' '}
           {(!auto || auto.status === 'created') && <><span className="text-ink">Pay automatically</span> asks you to approve a mandate once (UPI Autopay or a card); after that {rupees(price)} is taken every {every} without you doing anything{firstDebit ? `, starting on ${fmtDate(firstDebit)} when your current ${sub.state === 'trial' ? 'trial' : 'period'} ends — Razorpay may take a small amount now to confirm the mandate and refund it` : ', starting now'}. You can stop it here at any time.</>}</p>

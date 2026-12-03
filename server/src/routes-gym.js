@@ -4,7 +4,7 @@ import { createResetToken } from './app.js';
 import { emailConfigured } from './mail.js';
 import { whatsappConfigured, whatsappSender } from './whatsapp.js';
 import { smsConfigured, smsSender } from './sms.js';
-import { subscriptionPayConfigured, createSubscriptionLink, createMandate, cancelMandate, currentMandate } from './subscriptions.js';
+import { subscriptionPayConfigured, createSubscriptionLink, createMandate, cancelMandate, currentMandate, subscriptionPublicKey } from './subscriptions.js';
 import {
   fail, str, num, money, toId, dateOr, toEmail, toPassword, toColor, toImage,
   requirePerm, requireRole, requireFeature, audit, notify, MEMBER_SELECT, decorate, getMember,
@@ -30,7 +30,7 @@ export default function gymRoutes(api, db) {
       ...base, businessName: g.businessName, ownerName: g.ownerName, email: g.email, phone: g.phone, address: g.address, city: g.city, gstin: g.gstin,
       about: g.about, hours: g.hours, terms: g.terms, memberPrefix: g.memberPrefix, reminderOffsets: g.reminderOffsets, blockOverdueCheckin: g.blockOverdueCheckin,
       maxStaffDiscount: g.maxStaffDiscount, renewDaysBefore: g.renewDaysBefore, listed: g.listed, referralPoints: g.referralPoints, deviceKeySet: Boolean(g.deviceKeyHash), rzpKeyId: g.rzpKeyId, rzpConfigured: Boolean(g.rzpKeyId && g.rzpKeySecret), rzpWebhookConfigured: Boolean(g.rzpWebhookSecret),
-      subscription: { state: req.subscription, status: g.subscriptionStatus, ends: g.subscriptionEnds, planName: g.saasPlanName, maxMembers: g.maxMembers, maxStaff: g.maxStaff, features: req.features, graceDays: settings.graceDays, payOnline: subscriptionPayConfigured(), planId: g.saasPlanId, billingCycle: g.billingCycle, autopay: (await currentMandate(db, g.id)) ?? null,
+      subscription: { state: req.subscription, status: g.subscriptionStatus, ends: g.subscriptionEnds, planName: g.saasPlanName, maxMembers: g.maxMembers, maxStaff: g.maxStaff, features: req.features, graceDays: settings.graceDays, payOnline: subscriptionPayConfigured(), planId: g.saasPlanId, billingCycle: g.billingCycle, autopay: (await currentMandate(db, g.id)) ?? null, payKeyId: subscriptionPublicKey(),
         payments: await db.q('SELECT plan_name, cycle, amount, period_start, period_end, method, paid_at FROM saas_invoices WHERE gym_id = $1 ORDER BY id DESC LIMIT 24', [g.id]) },
       usage: {
         members: (await db.one("SELECT COUNT(*)::int AS n FROM members WHERE gym_id = $1 AND hold IS DISTINCT FROM 'cancelled'", [g.id])).n,
@@ -102,7 +102,7 @@ export default function gymRoutes(api, db) {
     if (plan.maxStaff != null && staff > plan.maxStaff) fail(400, `${plan.name} allows ${plan.maxStaff} staff logins and you have ${staff}.`);
     const out = await createMandate(db, { gym: g, plan, cycle, amount, userName: req.user.name });
     await audit(db, req, 'subscription.autopay_requested', `${plan.name} ${cycle}: ${amount}${out.firstCharge ? `, first debit ${out.firstCharge}` : ''}`);
-    res.status(201).json({ url: out.url, amount, planName: plan.name, cycle, firstCharge: out.firstCharge });
+    res.status(201).json({ url: out.url, subscriptionId: out.subscriptionId, amount, planName: plan.name, cycle, firstCharge: out.firstCharge });
   });
 
   api.post('/gym/subscription/autopay/cancel', owner, async (req, res) => {
