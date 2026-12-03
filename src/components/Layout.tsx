@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from '
 import ClockButton from './ClockButton';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity, BellRing, Building2, CalendarCheck, CalendarDays, ChartColumn, ChartPie, Dumbbell, Ellipsis, Filter, HeartPulse, House, LayoutDashboard, LogOut,
+  Activity, BellRing, Building2, CalendarCheck, CalendarDays, ChartColumn, ChartPie, CircleHelp, Dumbbell, Ellipsis, Filter, HeartPulse, House, LayoutDashboard, LogOut,
   Megaphone, NotebookPen, ReceiptText, Scale, Search, Settings, ShoppingBag, User, Users, Wallet, Wrench,
 } from 'lucide-react';
 import { useApi, useAuth, useMeta } from '../lib/ctx';
@@ -42,6 +42,9 @@ const MEMBER_NAV: NavItem[] = [
   { to: '/me/profile', label: 'Profile', icon: User },
 ];
 const PLATFORM_NAV: NavItem[] = [{ to: '/platform', label: 'Platform', icon: Building2 }];
+/** The user guide opens at the chapter written for the person's role. */
+const GUIDE_CHAPTER: Record<string, string> = { owner: 'owner', manager: 'owner', receptionist: 'receptionist', trainer: 'trainer', member: 'member' };
+export const guideUrl = (role?: string) => `/guide/${role && GUIDE_CHAPTER[role] ? `#${GUIDE_CHAPTER[role]}` : ''}`;
 
 export function Logo({ name, logo, size = 32 }: { name: string; logo?: string | null; size?: number }) {
   return (
@@ -79,6 +82,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   }, [staff]);
 
   const signOut = () => { logout(); navigate('/login'); };
+  const guide = guideUrl(role);
   const tabs = nav.length > 5 ? nav.slice(0, 4) : nav;
   const overflow = nav.length > 5 ? nav.slice(4) : [];
 
@@ -100,6 +104,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             </NavLink></Fragment>
           ))}
         </nav>
+        <a href={guide} target="_blank" rel="noopener" className="mx-3 my-2 flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-muted transition-colors hover:bg-white/5 hover:text-ink"><CircleHelp size={18} /> Help &amp; user guide</a>
         {staff && role !== 'owner' && <ClockButton className="mx-3 mb-3" />}
         <div className="flex items-center gap-3 border-t border-line p-4">
           <Avatar name={user!.name} size={36} />
@@ -117,6 +122,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           <Logo name={gymName} logo={gym?.logo} size={28} />
           <div className="flex shrink-0 items-center gap-1">
             {staff && <button onClick={() => setSearch(true)} className="rounded-lg p-2.5 text-muted" aria-label="Search"><Search size={19} /></button>}
+            <a href={guide} target="_blank" rel="noopener" className="rounded-lg p-2.5 text-muted" aria-label="Help and user guide" title="Help"><CircleHelp size={19} /></a>
             {!overflow.length && <button onClick={signOut} className="rounded-lg p-2.5 text-muted" aria-label="Sign out"><LogOut size={19} /></button>}
           </div>
         </div>
@@ -149,6 +155,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               <item.icon size={22} /> {item.label}
             </NavLink>
           ))}
+          <a href={guide} target="_blank" rel="noopener" className="flex flex-col items-center gap-2 rounded-2xl border border-line px-2 py-4 text-xs font-medium text-ink"><CircleHelp size={22} /> Help</a>
           <button onClick={signOut} className="flex flex-col items-center gap-2 rounded-2xl border border-line px-2 py-4 text-xs font-medium text-bad"><LogOut size={22} /> Sign out</button>
         </div>
         {staff && role !== 'owner' && <ClockButton className="mt-4 w-full justify-center" />}

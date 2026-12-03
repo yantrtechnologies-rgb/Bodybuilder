@@ -186,7 +186,7 @@ function GymTabs({ tab }: { tab: Tab }) {
             <ul className="divide-y divide-line rounded-xl border border-line text-sm">{sub.payments.map((p) => <li key={p.paidAt} className="flex items-center justify-between gap-3 px-4 py-2.5"><span>{p.planName} · {p.cycle}<span className="block text-xs text-muted">{fmtDate(p.periodStart)} – {fmtDate(p.periodEnd)} · {p.method}</span></span><span className="font-semibold tabular-nums">₹{p.amount.toLocaleString('en-IN')}</span></li>)}</ul>
           </div>
         )}
-        {sub.payOnline ? <PayOnline planId={sub.planId} cycle={sub.billingCycle} state={sub.state} /> : <p className="mt-4 text-xs text-muted">To renew or change plan, contact the platform team — subscription payments are recorded by them (online subscription payment is not connected yet).</p>}
+        {sub.payOnline ? <PayOnline sub={sub} reload={reload} /> : <p className="mt-4 text-xs text-muted">To renew or change plan, contact the platform team — subscription payments are recorded by them (online subscription payment is not connected yet).</p>}
       </section>
 
       <section className="card p-5">
@@ -362,36 +362,69 @@ function DeviceKey({ set, onDone }: { set: boolean; onDone: () => void }) {
   );
 }
 
-/** Pay for the subscription online. The plan is extended only when the payment gateway confirms the payment. */
-function PayOnline({ planId, cycle, state }: { planId: number | null; cycle: string; state: string }) {
+/** Pay for the subscription online, once or by autopay. The plan is extended only when the payment gateway confirms a payment. */
+function PayOnline({ sub, reload }: { sub: GymSettings['subscription']; reload: () => void }) {
   const toast = useToast();
   const { saasPlans } = useMeta();
   const plans = saasPlans.filter((p) => p.priceMonthly > 0 || p.priceYearly > 0);
-  const [plan, setPlan] = useState<number | null>(planId);
-  const [period, setPeriod] = useState(cycle === 'yearly' ? 'yearly' : 'monthly');
-  const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState<number | null>(sub.planId);
+  const [period, setPeriod] = useState(sub.billingCycle === 'yearly' ? 'yearly' : 'monthly');
+  const [busy, setBusy] = useState('');
   const chosen = plans.find((p) => p.id === plan) ?? plans[0];
   if (!chosen) return null;
   const price = period === 'yearly' ? chosen.priceYearly : chosen.priceMonthly;
-  const pay = async () => {
-    setBusy(true);
+  const every = period === 'yearly' ? 'year' : 'month';
+  const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+  const go = async (path: string, what: string) => {
+    setBusy(what);
     try {
-      const { url } = await api.post<{ url: string }>('/gym/subscription/pay-link', { planId: chosen.id, cycle: period });
+      const { url } = await api.post<{ url: string }>(path, { planId: chosen.id, cycle: period });
       window.location.href = url;
     } catch (err) {
       toast((err as Error).message, 'bad');
-      setBusy(false);
+      setBusy('');
     }
   };
+  const cancel = async () => {
+    if (!window.confirm('Stop autopay? No more money is taken automatically. The time you have already paid for stays.')) return;
+    setBusy('cancel');
+    try { await api.post('/gym/subscription/autopay/cancel'); toast('Autopay stopped'); reload(); } catch (err) { toast((err as Error).message, 'bad'); }
+    setBusy('');
+  };
+  const auto = sub.autopay;
+  const firstDebit = sub.ends && sub.ends > new Date().toISOString().slice(0, 10) ? sub.ends : null;
   return (
-    <div className="mt-4 rounded-xl border border-line p-4">
-      <p className="eyebrow mb-3">{state === 'active' ? 'Extend or change plan' : 'Pay for your plan'}</p>
-      <div className="flex flex-wrap items-end gap-3">
-        <Field label="Plan"><select className="input" value={chosen.id} onChange={(e) => setPlan(Number(e.target.value))}>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
-        <Field label="Billing"><select className="input" value={period} onChange={(e) => setPeriod(e.target.value)}><option value="monthly">Monthly — ₹{chosen.priceMonthly.toLocaleString('en-IN')}</option><option value="yearly">Yearly — ₹{chosen.priceYearly.toLocaleString('en-IN')}</option></select></Field>
-        <Button onClick={pay} disabled={busy || !(price > 0)}>{busy ? 'Opening payment page…' : `Pay ₹${price.toLocaleString('en-IN')}`}</Button>
+    <div className="mt-4 space-y-4">
+      {auto && (
+        <div className="rounded-xl border border-line p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="eyebrow">Autopay</p>
+            <Badge tone={auto.status === 'active' ? 'ok' : auto.status === 'created' ? 'muted' : 'warn'}>{{ created: 'Waiting for your approval', active: 'On', pending: 'Last debit failed — retrying', halted: 'Stopped — debits failed', paused: 'Paused' }[auto.status]}</Badge>
+          </div>
+          <p className="mt-2 text-sm">{auto.planName} — {rupees(auto.amount)} every {auto.cycle === 'yearly' ? 'year' : 'month'}</p>
+          <p className="mt-1 text-xs text-muted">
+            {auto.status === 'created' && `Not approved yet, so nothing will be taken. Approve it on Razorpay's page with UPI or a card${auto.firstCharge ? `; the first debit is on ${fmtDate(auto.firstCharge)}` : ''}.`}
+            {auto.status === 'active' && `Razorpay takes the amount from your account on each renewal date${sub.ends ? ` (next: ${fmtDate(sub.ends)})` : ''} and your plan is extended automatically.`}
+            {(auto.status === 'pending' || auto.status === 'halted') && 'Your bank declined the debit. Pay once below to keep your plan running, then stop autopay and set it up again.'}
+            {auto.status === 'paused' && 'No money is taken while autopay is paused.'}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {auto.status === 'created' && <a className="btn btn-primary" href={auto.url}>Continue to approve</a>}
+            <Button variant="outline" onClick={cancel} disabled={busy !== ''}>{busy === 'cancel' ? 'Stopping…' : auto.status === 'created' ? 'Withdraw' : 'Stop autopay'}</Button>
+          </div>
+        </div>
+      )}
+      <div className="rounded-xl border border-line p-4">
+        <p className="eyebrow mb-3">{sub.state === 'active' ? 'Extend or change plan' : 'Pay for your plan'}</p>
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Plan"><select className="input" value={chosen.id} onChange={(e) => setPlan(Number(e.target.value))}>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
+          <Field label="Billing"><select className="input" value={period} onChange={(e) => setPeriod(e.target.value)}><option value="monthly">Monthly — {rupees(chosen.priceMonthly)}</option><option value="yearly">Yearly — {rupees(chosen.priceYearly)}</option></select></Field>
+          <Button onClick={() => go('/gym/subscription/pay-link', 'pay')} disabled={busy !== '' || !(price > 0)}>{busy === 'pay' ? 'Opening payment page…' : `Pay ${rupees(price)} once`}</Button>
+          {(!auto || auto.status === 'created') && <Button variant="outline" onClick={() => go('/gym/subscription/autopay', 'auto')} disabled={busy !== '' || !(price > 0)}>{busy === 'auto' ? 'Opening approval page…' : `Pay automatically every ${every}`}</Button>}
+        </div>
+        <p className="mt-3 text-xs text-muted">You pay on Razorpay's secure page. <span className="text-ink">Pay once</span> extends your plan by one {every} from its current end date as soon as the payment is confirmed, usually within a minute.{' '}
+          {(!auto || auto.status === 'created') && <><span className="text-ink">Pay automatically</span> asks you to approve a mandate once (UPI Autopay or a card); after that {rupees(price)} is taken every {every} without you doing anything{firstDebit ? `, starting on ${fmtDate(firstDebit)} when your current ${sub.state === 'trial' ? 'trial' : 'period'} ends — Razorpay may take a small amount now to confirm the mandate and refund it` : ', starting now'}. You can stop it here at any time.</>}</p>
       </div>
-      <p className="mt-3 text-xs text-muted">You pay on Razorpay's secure page. Your plan is extended by {period === 'yearly' ? 'one year' : 'one month'} from its current end date as soon as the payment is confirmed, usually within a minute; this page then shows the new date.</p>
     </div>
   );
 }

@@ -7,6 +7,6 @@ export default defineConfig({
   server: {
     port: 5173,
     host: true, // reachable from a phone on the same Wi-Fi for mobile testing
-    proxy: { '/api': `http://localhost:${process.env.API_PORT || 5000}` },
+    proxy: Object.fromEntries(['/api', '/guide'].map((p) => [p, `http://localhost:${process.env.API_PORT || 5000}`])), // /guide: the user guide, served by the API server
   },
 });

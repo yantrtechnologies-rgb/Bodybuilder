@@ -22,7 +22,7 @@ Legend: **Done** = built, connected to the backend, covered by automated tests o
 | QR attendance | Done | Desk, card scan, entrance QR self check-in, access rules, audited overrides, device API for turnstiles. |
 | Member app | Partial | Installable mobile web app with all member features. Not packaged for the app stores. |
 | Owner dashboards | Done | |
-| SaaS subscriptions | Partial | Limits, feature gating, upgrade/downgrade, grace then read-only. Owners can pay for a plan online through the platform's own Razorpay account (payment link + signed webhook, tested with simulated webhooks; needs `PLATFORM_RZP_*` keys, see PAYMENTS.md), or the platform records a payment by hand. No automatic recurring charge. |
+| SaaS subscriptions | Partial | Limits, feature gating, upgrade/downgrade, grace then read-only. Owners can pay for a plan online through the platform's own Razorpay account (payment link + signed webhook; live keys connected and one real payment confirmed on 3 Dec 2026, see PAYMENTS.md), or the platform records a payment by hand. Autopay: an owner can approve a Razorpay mandate that charges the plan every month or year and can stop it; the plan is extended only by the signed `subscription.charged` webhook. Autopay is tested with simulated webhooks only — no real mandate has been run, and the live Razorpay webhook needs the `subscription.*` events switched on. |
 | Accounts | Done | Roles, two-step login, password reset links, data export. Two-step login is optional, not enforced. |
 
 ## Phase 2 — growth and operations

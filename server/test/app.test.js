@@ -15,9 +15,9 @@ const { runReminders, runAutoRenewals } = await import('../src/lib.js');
 const { setMailer, deliverPending } = await import('../src/mail.js');
 const { setWhatsAppSender, deliverWhatsApp } = await import('../src/whatsapp.js');
 const { setSmsSender, deliverSms } = await import('../src/sms.js');
-const { setSubscriptionGateway } = await import('../src/subscriptions.js');
+const { setSubscriptionGateway, setAutopayApi } = await import('../src/subscriptions.js');
 const { codeAt } = await import('../src/totp.js');
-const { today, addDays } = await import('../src/dates.js');
+const { today, addDays, addMonths } = await import('../src/dates.js');
 
 let db; let server; let base;
 const call = async (method, path, token, body, headers = {}) => {
@@ -689,5 +689,70 @@ test('34. Subscription paid online: only the signed platform webhook extends a p
   const status = await ok('GET', '/platform/subscription-gateway', S.admin);
   assert.deepEqual([status.configured, status.links.length, status.links[0].status], [true, 2, 'paid']);
   setSubscriptionGateway(null);
+  delete process.env.PLATFORM_RZP_WEBHOOK_SECRET;
+});
+
+test('35. Autopay: a mandate changes nothing until the signed webhook reports a debit; each debit extends the plan once; the owner can stop it', async () => {
+  const calls = [];
+  setAutopayApi(async (method, path, body) => {
+    calls.push({ path, body });
+    if (path === '/plans') return { id: 'plan_x' };
+    if (path === '/subscriptions') return { id: `sub_${calls.filter((c) => c.path === '/subscriptions').length}`, short_url: 'https://rzp.test/sub' };
+    return { id: path.split('/')[2], status: 'cancelled' };
+  });
+  process.env.PLATFORM_RZP_WEBHOOK_SECRET = 'plat-secret';
+  const sub = async () => (await ok('GET', '/gym', S.e)).subscription;
+  const before = await sub();
+  assert.equal(before.autopay, null);
+  assert.equal((await call('POST', '/gym/subscription/autopay', S.tina, { cycle: 'monthly' })).status, 403, 'only the owner');
+
+  // A paid-up gym is first debited on the day its current period ends.
+  const made = await ok('POST', '/gym/subscription/autopay', S.e, { cycle: 'monthly' });
+  assert.deepEqual([made.url, made.amount, made.firstCharge], ['https://rzp.test/sub', 2999, before.ends]);
+  const sent = calls.find((c) => c.path === '/subscriptions').body;
+  assert.deepEqual([sent.plan_id, sent.start_at, calls[0].body.item.amount], ['plan_x', Date.parse(`${before.ends}T04:30:00Z`) / 1000, 299900]);
+  assert.deepEqual([(await sub()).autopay.status, (await sub()).ends], ['created', before.ends], 'asking for a mandate changes nothing');
+  // Asking again withdraws the request that was never approved, and reuses the plan at the gateway.
+  await ok('POST', '/gym/subscription/autopay', S.e, { cycle: 'monthly' });
+  assert.deepEqual(calls.map((c) => c.path), ['/plans', '/subscriptions', '/subscriptions/sub_1/cancel', '/subscriptions']);
+
+  const hook = (event, subId, status, pay, secret = 'plat-secret') => {
+    const raw = JSON.stringify({ event, payload: { subscription: { entity: { id: subId, status } }, ...(pay ? { payment: { entity: { id: pay[0], amount: pay[1] * 100, method: 'upi' } } } : {}) } });
+    return call('POST', '/webhooks/razorpay-platform', null, raw, secret ? { 'X-Razorpay-Signature': crypto.createHmac('sha256', secret).update(raw).digest('hex') } : {});
+  };
+  assert.equal((await hook('subscription.charged', 'sub_2', 'active', ['pay_a1', 2999], null)).status, 401);
+  assert.equal((await hook('subscription.charged', 'sub_other_product', 'active', ['pay_zz', 2999])).body.ignored, true);
+  assert.equal((await hook('subscription.charged', 'sub_1', 'active', ['pay_old', 2999])).body.duplicate, false, 'money taken on a withdrawn mandate is still credited');
+  const credited = await sub();
+  assert.equal(credited.ends, addMonths(before.ends, 1));
+  assert.equal(credited.autopay.status, 'created', 'a late event does not reopen the withdrawn mandate');
+
+  await hook('subscription.authenticated', 'sub_2', 'authenticated');
+  assert.deepEqual([(await sub()).autopay.status, (await sub()).ends], ['active', credited.ends], 'approval alone extends nothing');
+  assert.equal((await call('POST', '/gym/subscription/autopay', S.e, { cycle: 'monthly' })).status, 409);
+  assert.equal((await hook('subscription.charged', 'sub_2', 'active', ['pay_small', 5])).body.unapplied, true);
+  assert.equal((await sub()).ends, credited.ends);
+  assert.equal((await hook('subscription.charged', 'sub_2', 'active', ['pay_a1', 2999])).body.duplicate, false);
+  const one = await sub();
+  assert.deepEqual([one.ends, one.payments[0].method, one.payments[0].amount], [addMonths(before.ends, 2), 'Autopay (upi)', 2999]);
+  assert.equal((await hook('subscription.charged', 'sub_2', 'active', ['pay_a1', 2999])).body.duplicate, true);
+  assert.deepEqual([(await sub()).ends, (await sub()).payments.length], [one.ends, one.payments.length], 'a repeated webhook changes nothing');
+  await hook('subscription.charged', 'sub_2', 'active', ['pay_a2', 2999]);
+  assert.equal((await sub()).ends, addMonths(before.ends, 3), 'the next debit extends again');
+  await hook('subscription.pending', 'sub_2', 'pending');
+  assert.equal((await sub()).autopay.status, 'pending');
+
+  const mandates = (await ok('GET', '/platform/subscription-gateway', S.admin)).mandates;
+  assert.deepEqual([mandates[0].status, mandates[0].amount, Boolean(mandates[0].lastCharged)], ['pending', 2999, true]);
+
+  // A locked gym can still set up or stop autopay; another gym cannot stop this one.
+  assert.equal((await call('POST', '/gym/subscription/autopay/cancel', S.a)).status, 404);
+  await ok('POST', '/gym/subscription/autopay/cancel', S.e);
+  assert.equal(calls.at(-1).path, '/subscriptions/sub_2/cancel');
+  assert.equal((await sub()).autopay, null);
+  await hook('subscription.activated', 'sub_2', 'active');
+  assert.equal((await sub()).autopay, null, 'a late event does not switch autopay back on');
+  assert.equal((await sub()).ends, addMonths(before.ends, 3), 'stopping keeps the time already paid for');
+  setAutopayApi(null);
   delete process.env.PLATFORM_RZP_WEBHOOK_SECRET;
 });

@@ -296,7 +296,7 @@ export function createApp(db) {
       req.features = gym.features ?? [];
       req.subscription = subscriptionState(gym, (await platformSettings(db)).graceDays);
       // After the grace period the account becomes read-only; nothing is deleted.
-      if (req.subscription === 'locked' && req.method !== 'GET' && !req.path.startsWith('/auth/') && req.path !== '/gym/subscription/pay-link') { // a locked gym can still pay to renew
+      if (req.subscription === 'locked' && req.method !== 'GET' && !req.path.startsWith('/auth/') && !req.path.startsWith('/gym/subscription/')) { // a locked gym can still pay to renew, or set up and cancel autopay
         return res.status(402).json({ error: 'Your subscription has expired. The account is read-only until it is renewed.' });
       }
     }
@@ -430,7 +430,8 @@ export function createApp(db) {
   // Online subscription payments: whether the platform's own Razorpay account is connected, and recent links.
   platform.get('/subscription-gateway', async (req, res) => {
     const links = await db.q('SELECT l.id, l.cycle, l.amount, l.status, l.created_at, l.paid_at, g.name AS gym_name, sp.name AS plan_name FROM saas_pay_links l JOIN gyms g ON g.id = l.gym_id JOIN saas_plans sp ON sp.id = l.plan_id ORDER BY l.id DESC LIMIT 20');
-    res.json({ ...subscriptionGatewayStatus(), webhookPath: '/api/webhooks/razorpay-platform', links });
+    const mandates = await db.q("SELECT m.id, m.cycle, m.amount, m.status, m.first_charge, m.created_at, g.name AS gym_name, sp.name AS plan_name, (SELECT MAX(c.at) FROM saas_mandate_charges c WHERE c.mandate_id = m.id) AS last_charged FROM saas_mandates m JOIN gyms g ON g.id = m.gym_id JOIN saas_plans sp ON sp.id = m.plan_id WHERE m.status <> 'cancelled' OR EXISTS (SELECT 1 FROM saas_mandate_charges c WHERE c.mandate_id = m.id) ORDER BY m.id DESC LIMIT 30");
+    res.json({ ...subscriptionGatewayStatus(), webhookPath: '/api/webhooks/razorpay-platform', links, mandates });
   });
 
   // WhatsApp connection: what is configured, and a one-off test message to prove the sender works.
@@ -488,6 +489,9 @@ export function createApp(db) {
   moreRoutes(api, db);
 
   api.use((req, res) => res.status(404).json({ error: 'Not found' }));
+
+  // The user guide (docs/manual) is a plain page with pictures, open to anyone: the Help links in the app point here.
+  app.use('/guide', express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'manual')));
 
   // In production the same server also serves the built web app.
   const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist');

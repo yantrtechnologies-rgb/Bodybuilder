@@ -69,6 +69,42 @@ CREATE TABLE IF NOT EXISTS saas_invoices (
   paid_at TEXT NOT NULL
 );
 
+-- Autopay: the plan as it exists on the platform's Razorpay account (one per plan, period, price and API key).
+CREATE TABLE IF NOT EXISTS saas_gateway_plans (
+  id SERIAL PRIMARY KEY,
+  plan_id INTEGER NOT NULL REFERENCES saas_plans(id),
+  cycle TEXT NOT NULL,
+  amount DOUBLE PRECISION NOT NULL,
+  key_id TEXT NOT NULL,
+  gateway_plan_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (plan_id, cycle, amount, key_id)
+);
+
+-- Autopay: one row per mandate (a Razorpay subscription) a gym owner was asked to approve.
+CREATE TABLE IF NOT EXISTS saas_mandates (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  plan_id INTEGER NOT NULL REFERENCES saas_plans(id),
+  cycle TEXT NOT NULL,
+  amount DOUBLE PRECISION NOT NULL,
+  subscription_id TEXT NOT NULL UNIQUE,
+  url TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'created',   -- created | active | pending | halted | paused | cancelled | completed
+  first_charge TEXT,                        -- date of the first debit when it is in the future; NULL = charged on approval
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Autopay: every debit that was applied, so a repeated webhook cannot extend a plan twice.
+CREATE TABLE IF NOT EXISTS saas_mandate_charges (
+  payment_id TEXT PRIMARY KEY,
+  mandate_id INTEGER NOT NULL REFERENCES saas_mandates(id) ON DELETE CASCADE,
+  amount DOUBLE PRECISION NOT NULL,
+  at TEXT NOT NULL
+);
+
 -- Online subscription payments: one row per payment link created on the platform's Razorpay account.
 CREATE TABLE IF NOT EXISTS saas_pay_links (
   id SERIAL PRIMARY KEY,

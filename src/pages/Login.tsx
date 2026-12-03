@@ -103,7 +103,8 @@ export default function Login() {
             </form>
           )}
 
-          {mode === 'login' && !needCode && <p className="mt-6 text-center text-sm text-muted">Own a gym? <Link to="/register" className="font-medium text-accent">Start a free trial</Link></p>}
+          <p className="mt-6 text-center text-sm text-muted">New here? <a href="/guide/" target="_blank" rel="noopener" className="font-medium text-accent">Read the user guide</a></p>
+          {mode === 'login' && !needCode && <p className="mt-2 text-center text-sm text-muted">Own a gym? <Link to="/register" className="font-medium text-accent">Start a free trial</Link></p>}
 
           {DEMO.length > 0 && mode === 'login' && !needCode && (
             <div className="mt-8 rounded-2xl border border-dashed border-line p-4">
