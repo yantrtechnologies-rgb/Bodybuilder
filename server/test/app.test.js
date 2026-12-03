@@ -15,6 +15,7 @@ const { runReminders, runAutoRenewals } = await import('../src/lib.js');
 const { setMailer, deliverPending } = await import('../src/mail.js');
 const { setWhatsAppSender, deliverWhatsApp } = await import('../src/whatsapp.js');
 const { setSmsSender, deliverSms } = await import('../src/sms.js');
+const { setSubscriptionGateway } = await import('../src/subscriptions.js');
 const { codeAt } = await import('../src/totp.js');
 const { today, addDays } = await import('../src/dates.js');
 
@@ -644,4 +645,49 @@ test('33. SMS: consent, plan and a registered DLT template required, sent once w
   assert.deepEqual([sent.at(-1).template, sent.at(-1).to], ['welcome_member', '919876543210']);
   setSmsSender(null);
   for (const k of Object.keys(process.env)) if (k.startsWith('SMS_')) delete process.env[k];
+});
+
+test('34. Subscription paid online: only the signed platform webhook extends a plan, once, and a locked gym can still pay', async () => {
+  assert.equal((await ok('GET', '/gym', S.e)).subscription.payOnline, false);
+  assert.equal((await call('POST', '/gym/subscription/pay-link', S.e, { cycle: 'monthly' })).status, 400, 'not configured: no link is offered');
+  const links = [];
+  setSubscriptionGateway(async (l) => { links.push(l); return { id: `plink_${links.length}`, url: `https://rzp.test/${links.length}` }; });
+  assert.equal((await ok('GET', '/gym', S.e)).subscription.payOnline, false, 'keys without a webhook secret are not enough');
+  process.env.PLATFORM_RZP_WEBHOOK_SECRET = 'plat-secret';
+  const before = (await ok('GET', '/gym', S.e)).subscription;
+  assert.equal(before.payOnline, true);
+  const pro = (await ok('GET', '/platform/plans', S.admin)).find((p) => p.code === 'professional');
+  const made = await ok('POST', '/gym/subscription/pay-link', S.e, { planId: pro.id, cycle: 'yearly' });
+  assert.deepEqual([made.url, made.amount, links[0].amount], ['https://rzp.test/1', 28999, 28999]);
+  assert.equal((await ok('GET', '/gym', S.e)).subscription.planName, before.planName, 'creating a link changes nothing');
+
+  const hook = (linkId, payId, rupees, secret) => { const raw = JSON.stringify({ event: 'payment_link.paid', payload: { payment_link: { entity: { id: linkId } }, payment: { entity: { id: payId, amount: rupees * 100, method: 'upi' } } } }); return call('POST', '/webhooks/razorpay-platform', null, raw, secret ? { 'X-Razorpay-Signature': crypto.createHmac('sha256', secret).update(raw).digest('hex') } : {}); };
+  assert.equal((await hook('plink_1', 'pay_1', 28999)).status, 401);
+  assert.equal((await hook('plink_1', 'pay_1', 28999, 'wrong')).status, 401);
+  assert.equal((await hook('plink_1', 'pay_0', 100, 'plat-secret')).body.unapplied, true, 'a smaller payment is not accepted for the plan');
+  assert.equal((await hook('plink_unknown', 'pay_x', 28999, 'plat-secret')).body.ignored, true);
+  assert.equal((await ok('GET', '/gym', S.e)).subscription.planName, before.planName);
+  assert.equal((await hook('plink_1', 'pay_1', 28999, 'plat-secret')).body.duplicate, false);
+  const after = (await ok('GET', '/gym', S.e)).subscription;
+  assert.deepEqual([after.planName, after.state, after.billingCycle], ['Professional', 'active', 'yearly']);
+  assert.ok(after.ends >= addDays(today(), 364), 'one year added');
+  assert.deepEqual([after.payments[0].amount, after.payments[0].method, after.payments.length], [28999, 'Online (upi)', before.payments.length + 1]);
+  assert.equal((await hook('plink_1', 'pay_1', 28999, 'plat-secret')).body.duplicate, true);
+  const again = (await ok('GET', '/gym', S.e)).subscription;
+  assert.deepEqual([again.ends, again.payments.length], [after.ends, after.payments.length], 'a repeated webhook changes nothing');
+
+  // Expired past the grace period: everything is read-only except paying to renew.
+  await db.q("UPDATE gyms SET subscription_ends = '2020-01-01' WHERE name = 'Epsilon Gym'");
+  assert.equal((await call('POST', '/members', S.e, { name: 'Too Late' })).status, 402);
+  const renew = await ok('POST', '/gym/subscription/pay-link', S.e, { cycle: 'monthly' });
+  assert.equal(renew.amount, 2999);
+  await hook('plink_2', 'pay_2', 2999, 'plat-secret');
+  assert.equal((await ok('GET', '/gym', S.e)).subscription.state, 'active');
+  await ok('POST', '/members', S.e, { name: 'Back Again' });
+
+  assert.equal((await call('GET', '/platform/subscription-gateway', S.e)).status, 403);
+  const status = await ok('GET', '/platform/subscription-gateway', S.admin);
+  assert.deepEqual([status.configured, status.links.length, status.links[0].status], [true, 2, 'paid']);
+  setSubscriptionGateway(null);
+  delete process.env.PLATFORM_RZP_WEBHOOK_SECRET;
 });

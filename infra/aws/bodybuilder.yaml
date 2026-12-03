@@ -62,6 +62,13 @@ Resources:
                 Effect: Allow
                 Action: [ssm:PutParameter, ssm:GetParameter]
                 Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bodybuilder/*
+              # Optional app settings (payment keys and the like) are read from /bodybuilder/env/ by infra/aws/sync-settings.sh
+              - Sid: ReadSettings
+                Effect: Allow
+                Action: ssm:GetParametersByPath
+                Resource:
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bodybuilder/env
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bodybuilder/env/*
               - Sid: Backups
                 Effect: Allow
                 Action: [s3:PutObject, s3:GetObject]

@@ -18,7 +18,7 @@ const offsetLabel = (n: number) => (n < 0 ? `${-n} day${n === -1 ? '' : 's'} bef
 export default function SettingsPage() {
   const { user } = useAuth();
   const owner = user!.role === 'owner';
-  const [tab, setTab] = useState<Tab>(owner ? 'gym' : 'account');
+  const [tab, setTab] = useState<Tab>(owner ? (new URLSearchParams(location.search).get('tab') === 'subscription' ? 'subscription' : 'gym') : 'account');
 
   return (
     <>
@@ -186,7 +186,7 @@ function GymTabs({ tab }: { tab: Tab }) {
             <ul className="divide-y divide-line rounded-xl border border-line text-sm">{sub.payments.map((p) => <li key={p.paidAt} className="flex items-center justify-between gap-3 px-4 py-2.5"><span>{p.planName} · {p.cycle}<span className="block text-xs text-muted">{fmtDate(p.periodStart)} – {fmtDate(p.periodEnd)} · {p.method}</span></span><span className="font-semibold tabular-nums">₹{p.amount.toLocaleString('en-IN')}</span></li>)}</ul>
           </div>
         )}
-        <p className="mt-4 text-xs text-muted">To renew or change plan, contact the platform team — subscription payments are recorded by them (online subscription checkout is not connected yet).</p>
+        {sub.payOnline ? <PayOnline planId={sub.planId} cycle={sub.billingCycle} state={sub.state} /> : <p className="mt-4 text-xs text-muted">To renew or change plan, contact the platform team — subscription payments are recorded by them (online subscription payment is not connected yet).</p>}
       </section>
 
       <section className="card p-5">
@@ -359,5 +359,39 @@ function DeviceKey({ set, onDone }: { set: boolean; onDone: () => void }) {
         <div className="mt-3"><p className="mb-1.5 text-xs font-medium text-warn">Copy this now — it is shown only once.</p><div className="flex gap-2"><input className="input font-mono text-xs" readOnly value={key} onFocus={(e) => e.target.select()} /><Button variant="outline" onClick={() => { navigator.clipboard?.writeText(key); toast('Key copied'); }}><Copy size={15} /></Button></div></div>
       ) : <Button variant="outline" className="mt-3" onClick={create}>{set ? 'Replace key' : 'Create device key'}</Button>}
     </section>
+  );
+}
+
+/** Pay for the subscription online. The plan is extended only when the payment gateway confirms the payment. */
+function PayOnline({ planId, cycle, state }: { planId: number | null; cycle: string; state: string }) {
+  const toast = useToast();
+  const { saasPlans } = useMeta();
+  const plans = saasPlans.filter((p) => p.priceMonthly > 0 || p.priceYearly > 0);
+  const [plan, setPlan] = useState<number | null>(planId);
+  const [period, setPeriod] = useState(cycle === 'yearly' ? 'yearly' : 'monthly');
+  const [busy, setBusy] = useState(false);
+  const chosen = plans.find((p) => p.id === plan) ?? plans[0];
+  if (!chosen) return null;
+  const price = period === 'yearly' ? chosen.priceYearly : chosen.priceMonthly;
+  const pay = async () => {
+    setBusy(true);
+    try {
+      const { url } = await api.post<{ url: string }>('/gym/subscription/pay-link', { planId: chosen.id, cycle: period });
+      window.location.href = url;
+    } catch (err) {
+      toast((err as Error).message, 'bad');
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-4 rounded-xl border border-line p-4">
+      <p className="eyebrow mb-3">{state === 'active' ? 'Extend or change plan' : 'Pay for your plan'}</p>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Plan"><select className="input" value={chosen.id} onChange={(e) => setPlan(Number(e.target.value))}>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
+        <Field label="Billing"><select className="input" value={period} onChange={(e) => setPeriod(e.target.value)}><option value="monthly">Monthly — ₹{chosen.priceMonthly.toLocaleString('en-IN')}</option><option value="yearly">Yearly — ₹{chosen.priceYearly.toLocaleString('en-IN')}</option></select></Field>
+        <Button onClick={pay} disabled={busy || !(price > 0)}>{busy ? 'Opening payment page…' : `Pay ₹${price.toLocaleString('en-IN')}`}</Button>
+      </div>
+      <p className="mt-3 text-xs text-muted">You pay on Razorpay's secure page. Your plan is extended by {period === 'yearly' ? 'one year' : 'one month'} from its current end date as soon as the payment is confirmed, usually within a minute; this page then shows the new date.</p>
+    </div>
   );
 }

@@ -69,6 +69,22 @@ CREATE TABLE IF NOT EXISTS saas_invoices (
   paid_at TEXT NOT NULL
 );
 
+-- Online subscription payments: one row per payment link created on the platform's Razorpay account.
+CREATE TABLE IF NOT EXISTS saas_pay_links (
+  id SERIAL PRIMARY KEY,
+  gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  plan_id INTEGER NOT NULL REFERENCES saas_plans(id),
+  cycle TEXT NOT NULL,
+  amount DOUBLE PRECISION NOT NULL,
+  link_id TEXT NOT NULL UNIQUE,
+  url TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'created',   -- created | paid
+  gateway_payment_id TEXT UNIQUE,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  paid_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS referral_rewards (
   id SERIAL PRIMARY KEY,
   referrer_gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,

@@ -4,6 +4,7 @@ import { createResetToken } from './app.js';
 import { emailConfigured } from './mail.js';
 import { whatsappConfigured, whatsappSender } from './whatsapp.js';
 import { smsConfigured, smsSender } from './sms.js';
+import { subscriptionPayConfigured, createSubscriptionLink } from './subscriptions.js';
 import {
   fail, str, num, money, toId, dateOr, toEmail, toPassword, toColor, toImage,
   requirePerm, requireRole, requireFeature, audit, notify, MEMBER_SELECT, decorate, getMember,
@@ -29,7 +30,7 @@ export default function gymRoutes(api, db) {
       ...base, businessName: g.businessName, ownerName: g.ownerName, email: g.email, phone: g.phone, address: g.address, city: g.city, gstin: g.gstin,
       about: g.about, hours: g.hours, terms: g.terms, memberPrefix: g.memberPrefix, reminderOffsets: g.reminderOffsets, blockOverdueCheckin: g.blockOverdueCheckin,
       maxStaffDiscount: g.maxStaffDiscount, renewDaysBefore: g.renewDaysBefore, listed: g.listed, referralPoints: g.referralPoints, deviceKeySet: Boolean(g.deviceKeyHash), rzpKeyId: g.rzpKeyId, rzpConfigured: Boolean(g.rzpKeyId && g.rzpKeySecret), rzpWebhookConfigured: Boolean(g.rzpWebhookSecret),
-      subscription: { state: req.subscription, status: g.subscriptionStatus, ends: g.subscriptionEnds, planName: g.saasPlanName, maxMembers: g.maxMembers, maxStaff: g.maxStaff, features: req.features, graceDays: settings.graceDays,
+      subscription: { state: req.subscription, status: g.subscriptionStatus, ends: g.subscriptionEnds, planName: g.saasPlanName, maxMembers: g.maxMembers, maxStaff: g.maxStaff, features: req.features, graceDays: settings.graceDays, payOnline: subscriptionPayConfigured(), planId: g.saasPlanId, billingCycle: g.billingCycle,
         payments: await db.q('SELECT plan_name, cycle, amount, period_start, period_end, method, paid_at FROM saas_invoices WHERE gym_id = $1 ORDER BY id DESC LIMIT 24', [g.id]) },
       usage: {
         members: (await db.one("SELECT COUNT(*)::int AS n FROM members WHERE gym_id = $1 AND hold IS DISTINCT FROM 'cancelled'", [g.id])).n,
@@ -58,6 +59,31 @@ export default function gymRoutes(api, db) {
     await db.q('UPDATE gyms SET listed = $1, referral_points = $2 WHERE id = $3', ['listed' in b ? Boolean(b.listed) : g.listed, Math.min(100000, Math.max(0, Math.round(num(b.referralPoints) ?? g.referralPoints))), g.id]);
     await audit(db, req, 'gym.settings_updated');
     res.json({ success: true });
+  });
+
+  // Pay for the subscription online: a payment link on the platform's Razorpay account, for the current plan or another one.
+  // The subscription is extended later, by the platform's signed webhook — never by the browser.
+  api.post('/gym/subscription/pay-link', owner, async (req, res) => {
+    if (!subscriptionPayConfigured()) fail(400, 'Online subscription payments are not set up yet. Please contact the platform team.');
+    const g = req.gym;
+    const cycle = req.body?.cycle === 'yearly' ? 'yearly' : 'monthly';
+    const plan = await db.one('SELECT * FROM saas_plans WHERE id = $1 AND active', [num(req.body?.planId) ?? g.saasPlanId]);
+    if (!plan) fail(400, 'Unknown plan');
+    const amount = money(cycle === 'yearly' ? plan.priceYearly : plan.priceMonthly);
+    if (!(amount > 0)) fail(400, 'This plan has no price for that billing period.');
+    // A smaller plan cannot be bought while the gym is over its limits.
+    const members = (await db.one("SELECT COUNT(*)::int AS n FROM members WHERE gym_id = $1 AND hold IS DISTINCT FROM 'cancelled'", [g.id])).n;
+    const staff = (await db.one("SELECT COUNT(*)::int AS n FROM users WHERE gym_id = $1 AND role <> 'member'", [g.id])).n;
+    if (plan.maxMembers != null && members > plan.maxMembers) fail(400, `${plan.name} allows ${plan.maxMembers} members and you have ${members}.`);
+    if (plan.maxStaff != null && staff > plan.maxStaff) fail(400, `${plan.name} allows ${plan.maxStaff} staff logins and you have ${staff}.`);
+    const link = await createSubscriptionLink({
+      amount, description: `Bodybuilder ${plan.name} — ${cycle === 'yearly' ? '1 year' : '1 month'} — ${g.name}`, reference: `sub-${g.id}-${Date.now()}`,
+      customer: { name: g.ownerName ?? req.user.name, ...(req.user.email ? { email: req.user.email } : {}) },
+      notes: { gym_id: String(g.id), plan: plan.name, cycle }, callbackUrl: `${req.protocol}://${req.get('host')}/settings?tab=subscription`,
+    });
+    await db.q('INSERT INTO saas_pay_links (gym_id, plan_id, cycle, amount, link_id, url, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [g.id, plan.id, cycle, amount, link.id, link.url, req.user.name, now()]);
+    await audit(db, req, 'subscription.pay_link_created', `${plan.name} ${cycle}: ${amount}`);
+    res.status(201).json({ url: link.url, amount, planName: plan.name, cycle });
   });
 
   // Payment gateway credentials: write-only. Secrets are encrypted and never sent back.

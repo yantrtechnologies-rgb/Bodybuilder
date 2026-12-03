@@ -8,6 +8,7 @@ import { Badge, Button, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Seg
 import PasswordForm, { TwoStepCard } from '../components/PasswordForm';
 import WhatsAppCard from '../components/WhatsAppCard';
 import SmsCard from '../components/SmsCard';
+import SubscriptionGatewayCard from '../components/SubscriptionGatewayCard';
 
 interface GymRow {
   id: number; name: string; slug: string; ownerName: string; email: string; phone: string | null; city: string | null; status: 'pending' | 'active' | 'suspended';
@@ -132,6 +133,7 @@ export default function Platform() {
             <div className="sm:col-span-2"><Button type="submit">Save settings</Button></div>
           </form>
           <WhatsAppCard />
+          <SubscriptionGatewayCard />
           <SmsCard />
           <section className="card p-5"><h2 className="mb-4 font-semibold">Your password</h2><PasswordForm /></section>
           <TwoStepCard />

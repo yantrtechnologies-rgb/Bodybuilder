@@ -63,6 +63,21 @@ Limits of this layout, accepted for a pilot: one server means a short outage dur
 - **Real restore:** stop the app (`systemctl stop bodybuilder`), download the chosen dump from the bucket, `pg_restore --clean --if-exists --no-owner --role=bodybuilder -d bodybuilder <file>` as the postgres user, start the app. The `AUTH_SECRET` in Parameter Store must be the one in use when the backup was taken, or saved payment-gateway secrets cannot be read.
 - **Not covered:** the server itself (rebuilt from the template) and the secrets (already in Parameter Store). The bucket is kept even if the stack is deleted.
 
+## Server settings (payment keys, WhatsApp token, DLT IDs)
+
+Optional settings are not typed on the server. They live in Parameter Store and are copied across by `infra/aws/sync-settings.sh`.
+
+1. AWS console (Sydney) → **Systems Manager → Parameter Store → Create parameter**.
+   - Name: `/bodybuilder/env/` followed by the setting's name, e.g. `/bodybuilder/env/PLATFORM_RZP_KEY_ID`
+   - Type: **SecureString** (default key). Value: the setting.
+2. Apply them (also restarts the app, a few seconds):
+
+   ```
+   aws ssm send-command --profile bodybuilder --instance-ids <InstanceId> --document-name AWS-RunShellScript --parameters 'commands=["bash /opt/bodybuilder/app/infra/aws/sync-settings.sh ap-southeast-2"]'
+   ```
+
+To change a setting, edit the parameter and run the command again; to remove one, delete the parameter and run it again. The database address, sign-in secret and port cannot be changed this way.
+
 ## Later, on the paid plan
 
 - **App Runner** service from the container image in ECR — 1 vCPU / 2 GB, minimum 1 instance.

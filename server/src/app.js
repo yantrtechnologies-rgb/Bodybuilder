@@ -8,6 +8,7 @@ import { newSecret, verifyCode, otpauthUrl } from './totp.js';
 import { emailConfigured, sendEmail } from './mail.js';
 import { whatsappConfigured, whatsappSender, sendTemplate, toWaNumber, validSignature, handleWebhook, TEMPLATES } from './whatsapp.js';
 import { smsConfigured, smsSender, smsTemplates, smsReady, sendSms, renderSms, SMS_TEMPLATES } from './sms.js';
+import { subscriptionGatewayStatus, validPlatformSignature, handleSubscriptionWebhook, applySubscriptionPayment } from './subscriptions.js';
 import { today, now, addDays } from './dates.js';
 import {
   HttpError, fail, str, num, money, toId, dateOr, toEmail, toPassword, toColor, toImage, slugify,
@@ -231,6 +232,15 @@ export function createApp(db) {
   });
 
   /**
+   * Webhook of the platform's own Razorpay account: gyms paying for their subscription.
+   * Nothing is accepted without the signature made with PLATFORM_RZP_WEBHOOK_SECRET.
+   */
+  api.post('/webhooks/razorpay-platform', async (req, res) => {
+    if (!validPlatformSignature(req.rawBody, req.headers['x-razorpay-signature'])) fail(401, 'Invalid signature');
+    res.json(await handleSubscriptionWebhook(db, req.body));
+  });
+
+  /**
    * Razorpay webhook. A payment only counts when the signature over the raw body matches the
    * gym's webhook secret; the gateway payment id makes repeated deliveries harmless.
    */
@@ -286,7 +296,7 @@ export function createApp(db) {
       req.features = gym.features ?? [];
       req.subscription = subscriptionState(gym, (await platformSettings(db)).graceDays);
       // After the grace period the account becomes read-only; nothing is deleted.
-      if (req.subscription === 'locked' && req.method !== 'GET' && !req.path.startsWith('/auth/')) {
+      if (req.subscription === 'locked' && req.method !== 'GET' && !req.path.startsWith('/auth/') && req.path !== '/gym/subscription/pay-link') { // a locked gym can still pay to renew
         return res.status(402).json({ error: 'Your subscription has expired. The account is read-only until it is renewed.' });
       }
     }
@@ -364,24 +374,7 @@ export function createApp(db) {
   platform.post('/gyms/:id/payments', async (req, res) => {
     const id = toId(req.params.id);
     const cycle = req.body?.cycle === 'yearly' ? 'yearly' : 'monthly';
-    const out = await db.tx(async (tx) => {
-      const g = await tx.one('SELECT g.*, sp.name AS plan_name, sp.price_monthly, sp.price_yearly FROM gyms g JOIN saas_plans sp ON sp.id = g.saas_plan_id WHERE g.id = $1 FOR UPDATE OF g', [id]);
-      if (!g) fail(404, 'Gym not found, or it has no plan');
-      const start = g.subscriptionEnds && g.subscriptionEnds >= today() ? g.subscriptionEnds : today();
-      const end = extendFrom(g.subscriptionEnds, cycle);
-      const amount = money(num(req.body?.amount) ?? (cycle === 'yearly' ? g.priceYearly : g.priceMonthly));
-      await tx.q('INSERT INTO saas_invoices (gym_id, plan_name, cycle, amount, period_start, period_end, method, note, paid_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
-        [id, g.planName, cycle, amount, start, end, str(req.body?.method, 40) ?? 'Bank transfer', str(req.body?.note, 200), now()]);
-      await tx.q("UPDATE gyms SET subscription_status = 'active', subscription_ends = $1, billing_cycle = $2 WHERE id = $3", [end, cycle, id]);
-      // First paid subscription of a referred gym rewards the gym that referred it.
-      const reward = await tx.one("UPDATE referral_rewards SET status = 'rewarded', rewarded_at = $1 WHERE referred_gym_id = $2 AND status = 'pending' RETURNING *", [now(), id]);
-      if (reward) {
-        const ref = await tx.one('SELECT subscription_ends FROM gyms WHERE id = $1', [reward.referrerGymId]);
-        const base = ref.subscriptionEnds && ref.subscriptionEnds >= today() ? ref.subscriptionEnds : today();
-        await tx.q('UPDATE gyms SET subscription_ends = $1 WHERE id = $2', [addDays(base, reward.rewardDays), reward.referrerGymId]);
-      }
-      return { name: g.name, end, amount };
-    });
+    const out = await db.tx((tx) => applySubscriptionPayment(tx, { gymId: id, cycle, amount: num(req.body?.amount) != null ? money(num(req.body.amount)) : null, method: str(req.body?.method, 40) ?? 'Bank transfer', note: str(req.body?.note, 200) }));
     await audit(db, req, 'platform.subscription_paid', `${out.name}: ${out.amount}, valid to ${out.end}`);
     res.status(201).json(out);
   });
@@ -432,6 +425,12 @@ export function createApp(db) {
     for (const [k, v] of Object.entries(next)) await db.q('INSERT INTO platform_settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [k, String(v)]);
     await audit(db, req, 'platform.settings_updated');
     res.json(next);
+  });
+
+  // Online subscription payments: whether the platform's own Razorpay account is connected, and recent links.
+  platform.get('/subscription-gateway', async (req, res) => {
+    const links = await db.q('SELECT l.id, l.cycle, l.amount, l.status, l.created_at, l.paid_at, g.name AS gym_name, sp.name AS plan_name FROM saas_pay_links l JOIN gyms g ON g.id = l.gym_id JOIN saas_plans sp ON sp.id = l.plan_id ORDER BY l.id DESC LIMIT 20');
+    res.json({ ...subscriptionGatewayStatus(), webhookPath: '/api/webhooks/razorpay-platform', links });
   });
 
   // WhatsApp connection: what is configured, and a one-off test message to prove the sender works.

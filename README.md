@@ -36,7 +36,7 @@ On the sign-in page (local development only) there are one-tap buttons for each 
 npm test
 ```
 
-33 end-to-end API tests on a throwaway database. They cover onboarding and branding, cross-gym access attempts on every module, invoices, part payments, instalments, refunds, automatic renewal, role and branch limits, check-in rules, duplicate payment webhooks, reminders and email retry, WhatsApp delivery (consent, retries, signed receipts, STOP), SMS delivery (consent, DLT templates, retries), password reset, two-step login, leads, classes (capacity, waiting list, clashes), personal training packages, shop stock, coupons, expenses and profit & loss, analytics, equipment, loyalty points, the door-controller API, the gym directory and subscription limits.
+34 end-to-end API tests on a throwaway database. They cover onboarding and branding, cross-gym access attempts on every module, invoices, part payments, instalments, refunds, automatic renewal, role and branch limits, check-in rules, duplicate payment webhooks, reminders and email retry, WhatsApp delivery (consent, retries, signed receipts, STOP), SMS delivery (consent, DLT templates, retries), password reset, two-step login, leads, classes (capacity, waiting list, clashes), personal training packages, shop stock, coupons, expenses and profit & loss, analytics, equipment, loyalty points, the door-controller API, the gym directory, subscription limits and online subscription payments.
 
 ## Production
 
@@ -52,7 +52,7 @@ One Node process serves the API and the built web app on `PORT`; a `Dockerfile` 
 - **Tenant isolation** — every gym-owned table has `gym_id`; every query in the gym API filters on the signed-in user's gym. The platform admin API exposes only counts and subscription data, never a gym's members or invoices.
 - **Roles** — owner, manager, receptionist, trainer, member. Enforced on the server (`server/src/auth.js`), mirrored in the UI.
 - **Billing** — assigning a plan creates a membership (with a price snapshot) and an invoice. Payments, part payments and refunds are separate ledger rows; "collected" on the dashboard is payments minus refunds.
-- **Online payments** — each gym connects its own Razorpay account. An invoice is marked paid only by Razorpay's signed webhook, and a repeated webhook cannot create a second payment.
+- **Online payments** — each gym connects its own Razorpay account. An invoice is marked paid only by Razorpay's signed webhook, and a repeated webhook cannot create a second payment. Gyms pay for their own plan the same way, on the platform's Razorpay account (`PLATFORM_RZP_*`). Steps: [docs/PAYMENTS.md](docs/PAYMENTS.md).
 - **Billing schedules** — a plan can be paid in 2–12 monthly instalments (one invoice each). Members who opt in get their next term and invoice created automatically a few days before expiry.
 - **Reminders** — an hourly job creates payment and expiry reminders, each exactly once, delivered inside the member app and, when configured, by email, by WhatsApp and by SMS (fixed approved templates, to members who agreed) with retries.
 - **Accounts** — optional two-step login (authenticator app) for every account; forgotten passwords are reset with single-use links.

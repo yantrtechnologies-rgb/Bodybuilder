@@ -8,10 +8,13 @@ import { fileURLToPath } from 'node:url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const webPort = process.env.PORT || '5173';
 const apiPort = process.env.API_PORT || '5000';
+// Read here, not with node's --env-file flag: in watch mode that flag makes node watch the whole project folder,
+// so the API restarts every time the embedded database writes to server/data.
+try { process.loadEnvFile(path.join(root, '.env')); } catch { /* no .env: fine */ }
 const run = (args, env) => spawn(process.execPath, args, { cwd: root, stdio: 'inherit', env: { ...process.env, ...env } });
 
 const procs = [
-  run(['--env-file-if-exists=.env', '--watch-path=server/src', 'server/src/server.js'], { PORT: apiPort }),
+  run(['--watch-path=server/src', 'server/src/server.js'], { PORT: apiPort }),
   run(['node_modules/vite/bin/vite.js', '--port', webPort, '--strictPort'], { API_PORT: apiPort }),
 ];
 const stop = () => procs.forEach((p) => p.kill());

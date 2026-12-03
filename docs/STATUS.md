@@ -12,7 +12,7 @@ Legend: **Done** = built, connected to the backend, covered by automated tests o
 |---|---|---|
 | SaaS administrator portal | Done | Gyms, approve/suspend, plans with limits and 12 feature switches, trial/grace/referral settings, subscription payments, MRR, audit log, owner reset links. |
 | Gym registration and branding | Done | 3-step sign-up, name, logo, colour, public page at `/g/<slug>`, branded member app and invoices. No custom domains or cover photo gallery. |
-| Tenant isolation | Done | Every query filtered by gym; 33 tests include direct cross-gym requests on every module. Database-level row security not yet added. |
+| Tenant isolation | Done | Every query filtered by gym; 34 tests include direct cross-gym requests on every module. Database-level row security not yet added. |
 | Gym-owner referrals | Done | Codes, links, reward days on first payment, no data shared. |
 | Member management | Done | Auto IDs, nine statuses, search, filters, CSV import/export, holds, branch. No signed-agreement storage or tags. |
 | Membership plans | Done | Any duration, category, admission fee, tax, coupons, instalments, price history. No time-of-day restrictions or lifetime plans. |
@@ -22,7 +22,7 @@ Legend: **Done** = built, connected to the backend, covered by automated tests o
 | QR attendance | Done | Desk, card scan, entrance QR self check-in, access rules, audited overrides, device API for turnstiles. |
 | Member app | Partial | Installable mobile web app with all member features. Not packaged for the app stores. |
 | Owner dashboards | Done | |
-| SaaS subscriptions | Partial | Limits, feature gating, upgrade/downgrade, grace then read-only. Subscription payments are recorded by hand; no online checkout. |
+| SaaS subscriptions | Partial | Limits, feature gating, upgrade/downgrade, grace then read-only. Owners can pay for a plan online through the platform's own Razorpay account (payment link + signed webhook, tested with simulated webhooks; needs `PLATFORM_RZP_*` keys, see PAYMENTS.md), or the platform records a payment by hand. No automatic recurring charge. |
 | Accounts | Done | Roles, two-step login, password reset links, data export. Two-step login is optional, not enforced. |
 
 ## Phase 2 — growth and operations
