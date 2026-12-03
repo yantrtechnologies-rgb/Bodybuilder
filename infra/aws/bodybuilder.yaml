@@ -62,6 +62,14 @@ Resources:
                 Effect: Allow
                 Action: [ssm:PutParameter, ssm:GetParameter]
                 Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bodybuilder/*
+              - Sid: Backups
+                Effect: Allow
+                Action: [s3:PutObject, s3:GetObject]
+                Resource: !Sub ${BackupBucket.Arn}/db/*
+              - Sid: ListBackups
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt BackupBucket.Arn
               - Sid: SendSms
                 Effect: Allow
                 Action: sms-voice:SendTextMessage
@@ -200,6 +208,34 @@ Resources:
           systemctl enable --now caddy
           echo "bodybuilder setup finished"
 
+  # Database backups: kept off the server, private, encrypted, removed after 35 days.
+  BackupBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: expire-old-backups, Status: Enabled, Prefix: db/, ExpirationInDays: 35 }
+
+  # Runs the backup every night at 02:00 India time (20:30 UTC), and once when first set up.
+  # Kept out of the server start-up script on purpose: changing that script would replace the server.
+  BackupSchedule:
+    Type: AWS::SSM::Association
+    Properties:
+      AssociationName: bodybuilder-nightly-backup
+      Name: AWS-RunShellScript
+      ScheduleExpression: cron(30 20 ? * * *)
+      Targets:
+        - { Key: InstanceIds, Values: [!Ref Server] }
+      Parameters:
+        commands:
+          - !Sub bash /opt/bodybuilder/app/infra/aws/backup.sh ${BackupBucket} ${AWS::Region}
+
   PublicAddress:
     Type: AWS::EC2::EIP
     Properties:
@@ -214,6 +250,9 @@ Outputs:
     Value: !Sub https://${DomainName}
   InstanceId:
     Value: !Ref Server
+  BackupBucket:
+    Description: Nightly database backups are stored here under db/.
+    Value: !Ref BackupBucket
   AdminPassword:
     Description: Where the first platform-admin password is kept (Systems Manager > Parameter Store).
     Value: /bodybuilder/admin-password
