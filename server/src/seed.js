@@ -18,8 +18,11 @@ export const FEATURES = [
   { key: 'sms', label: 'SMS reminders and receipts' },
 ];
 const PRO = ['leads', 'online_payments', 'coaching', 'reports', 'bulk_import', 'classes', 'pt', 'finance', 'marketing', 'whatsapp', 'sms'];
-/** Monthly and yearly price of each built-in plan, in rupees. Set 3 December 2026. */
-const PRICES = { starter: [1499, 11999], professional: [2999, 28999], premium: [6999, 66999] };
+/**
+ * Monthly and yearly price of each built-in plan, in rupees. Set 3 December 2026.
+ * Starter monthly went from 1,499 to 1,500 on 4 December 2026: card EMI starts at 1,500.
+ */
+const PRICES = { starter: [1500, 11999], professional: [2999, 28999], premium: [6999, 66999] };
 
 /** Member and staff-login limits of the built-in plans. Set 3 December 2026. Premium stays unlimited. */
 const LIMITS = { starter: [100, 4], professional: [400, 10] };
@@ -30,6 +33,11 @@ export async function upgrade(db) {
   if (!(await db.one("SELECT 1 AS x FROM platform_settings WHERE key = 'pricesV2'"))) {
     for (const [code, [monthly, yearly]] of Object.entries(PRICES)) await db.q('UPDATE saas_plans SET price_monthly = $1, price_yearly = $2 WHERE code = $3', [monthly, yearly, code]);
     await db.q("INSERT INTO platform_settings (key, value) VALUES ('pricesV2', 'done') ON CONFLICT (key) DO NOTHING");
+  }
+  // Starter monthly 1,499 -> 1,500 (4 December 2026), applied once and only if the price is still the old one.
+  if (!(await db.one("SELECT 1 AS x FROM platform_settings WHERE key = 'pricesV3'"))) {
+    await db.q("UPDATE saas_plans SET price_monthly = 1500 WHERE code = 'starter' AND price_monthly = 1499");
+    await db.q("INSERT INTO platform_settings (key, value) VALUES ('pricesV3', 'done') ON CONFLICT (key) DO NOTHING");
   }
   // Limit change of 3 December 2026, applied once to the built-in plans. Later edits in the Platform console are kept.
   if (!(await db.one("SELECT 1 AS x FROM platform_settings WHERE key = 'limitsV2'"))) {
