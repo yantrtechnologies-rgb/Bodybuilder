@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { CalendarCheck, LogOut, QrCode, ScanLine, Search, Trash2, UserCheck } from 'lucide-react';
 import { api } from '../../lib/api';
+import { buzz, canScan, scanCode } from '../../lib/native';
 import { useApi, useAuth, useToast } from '../../lib/ctx';
 import type { Attendance, GymSettings, Member } from '../../lib/types';
 import { addDays, fmtDate, fmtTime, memberStatus, today } from '../../lib/utils';
@@ -35,9 +36,11 @@ export default function AttendancePage() {
     try {
       const row = await api.post<Attendance>('/attendance', { ...body, date });
       toast(`${row.memberName} checked in`);
+      buzz('SUCCESS');
       reload();
     } catch (e) {
       const msg = (e as Error).message;
+      buzz('ERROR');
       if (isToday && /cannot be checked in/.test(msg) && can('attendance.override') && window.confirm(`${msg}\n\nCheck in anyway? This is recorded in the audit log.`)) {
         try { await api.post('/attendance', { ...body, date, override: true }); toast(`${name ?? 'Member'} checked in (override)`); reload(); } catch (err) { toast((err as Error).message, 'bad'); }
       } else toast(msg, 'bad');
@@ -64,6 +67,7 @@ export default function AttendancePage() {
           <ScanLine size={20} className="text-accent" />
           <input className="input min-w-0 flex-1" value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan a membership card, or type a member ID (e.g. IF-0001)" autoFocus aria-label="Scan or type member ID" />
           <Button type="submit" disabled={!code.trim()}>Check in</Button>
+          {canScan() && <Button type="button" variant="outline" onClick={async () => { const read = await scanCode('Point the camera at the membership card', false); if (read) checkIn({ code: read }); }}><ScanLine size={16} /> Scan with camera</Button>}
           <p className="w-full text-xs text-muted">A USB or Bluetooth barcode/QR scanner types the code here and presses Enter for you.</p>
         </form>
       )}

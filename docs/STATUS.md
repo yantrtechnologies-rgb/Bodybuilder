@@ -1,6 +1,6 @@
 # Build status against the product specification
 
-Last updated: 2 December 2026.
+Last updated: 4 December 2026.
 
 All three phases of the specification now have working, tested code for everything that can be built without an outside account, hardware or app-store listing. **It is still not production-ready**: the integrations below have not run against the real services, and the security and operations items at the end are open. This page says exactly where each part stands.
 
@@ -20,7 +20,7 @@ Legend: **Done** = built, connected to the backend, covered by automated tests o
 | Online payments | Needs outside input | Razorpay payment links with signed, idempotent webhook are written and tested with simulated webhooks. **Never run against a real Razorpay account.** No UPI AutoPay. Parked at your request. |
 | Automated reminders | Partial | Hourly, de-duplicated, configurable schedule, in-app delivery. Email goes out through Amazon SES from `bodybuilder@xolnet.in` (set up 3 Dec 2026); the SES account is still in its sandbox, so mail only reaches verified addresses until AWS grants production access. **WhatsApp is written and tested with a stand-in sender** (templates, consent, retries, signed delivery receipts, STOP opt-out, per-plan switch) but **has never sent a real message**: it needs the Meta details in `WHATSAPP.md`. **SMS is written for AWS End User Messaging and tested with a stand-in sender** (same five messages, consent, DLT template IDs, retries, per-plan switch) but **has never sent a real SMS**: it needs the DLT registration and AWS sender ID in `SMS.md`. Push not started. |
 | QR attendance | Done | Desk, card scan, entrance QR self check-in, access rules, audited overrides, device API for turnstiles. |
-| Member app | Partial | Installable mobile web app with all member features. Not packaged for the app stores. |
+| Member app | Partial | Installable mobile web app with all member features. An Android and iOS app (`mobile/`, one app for all gyms and all roles) is built and tested in an Android emulator on 4 Dec 2026, with camera QR scanning, share sheet and payments on top of the app; the iOS project is prepared but has never been compiled. **Not submitted to either store**: needs the developer accounts, signing keys, a decision on plan purchase inside the app, and account deletion. See `MOBILE.md`. |
 | Owner dashboards | Done | |
 | SaaS subscriptions | Partial | Limits, feature gating, upgrade/downgrade, grace then read-only. Owners can pay for a plan online through the platform's own Razorpay account (payment link + signed webhook; live keys connected and one real payment confirmed on 3 Dec 2026, see PAYMENTS.md), or the platform records a payment by hand. Autopay: an owner can approve a Razorpay mandate that charges the plan every month or year and can stop it; the plan is extended only by the signed `subscription.charged` webhook. Autopay is tested with simulated webhooks only — no real mandate has been run. The live Razorpay webhook has had the seven `subscription.*` events switched on since 3 Dec 2026. |
 | Accounts | Done | Roles, two-step login, password reset links, data export. Two-step login is optional, not enforced. |
@@ -50,7 +50,7 @@ Legend: **Done** = built, connected to the backend, covered by automated tests o
 | Gym discovery marketplace | Done | Opt-in public directory at `/gyms` with search. |
 | AI business assistant, AI fitness and marketing assistants | Not started | Needs an AI model account (for example Amazon Bedrock on AWS) and a decision on cost per gym. |
 | Wearable integrations | Not started | Needs developer accounts with each wearable vendor. |
-| White-label mobile apps | Not started | Needs Apple and Google developer accounts and a build per gym. |
+| White-label mobile apps | Not started | The single Bodybuilder app already shows each gym's own name, logo and colour. A separately listed app per gym is not built, and Apple discourages it (`MOBILE.md`). |
 | Franchise management, enterprise API | Not started | Multi-branch covers the single-owner case only. |
 
 ## Not in any phase list but in the specification
@@ -73,3 +73,4 @@ Support tickets (§24), light mode and Hindi/Odia (§26), and the 20 pre-develop
 - `AWS.md` — how the app maps onto AWS and what changes on the day.
 - `WHATSAPP.md` — what is needed for WhatsApp and how to get it.
 - `SMS.md` — DLT registration, AWS sender ID and the settings for SMS.
+- `MOBILE.md` — the Android and iOS app: building, signing and the store checklists.

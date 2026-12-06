@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Universal Links: check-in, gym page, password reset and payment-return links on bodybuilder.xolnet.in open in
+	     the app (verified by https://bodybuilder.xolnet.in/.well-known/apple-app-site-association). -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:bodybuilder.xolnet.in</string>
+	</array>
+</dict>
+</plist>

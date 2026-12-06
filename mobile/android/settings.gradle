@@ -1,0 +1,9 @@
+// The camera scanner plugin is compiled with Java 21. When the PC's own Java is a different version (Android Studio
+// ships a newer one), this lets Gradle fetch a Java 21 toolchain by itself instead of failing.
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+include ':app'
+
+apply from: 'capacitor.settings.gradle'

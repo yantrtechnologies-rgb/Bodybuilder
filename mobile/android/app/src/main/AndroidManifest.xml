@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme">
+        <activity
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:name=".MainActivity"
+            android:label="@string/title_activity_main"
+            android:theme="@style/AppTheme.NoActionBarLaunch"
+            android:launchMode="singleTask"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- App Links: these pages of bodybuilder.xolnet.in open in the app instead of the browser, once the server
+                 lists the app's signing fingerprint at https://bodybuilder.xolnet.in/.well-known/assetlinks.json.
+                 Entrance QR check-in, a gym's public page, password reset links, the return from a plan payment,
+                 invoices and the sign-in page. Keep in step with APP_LINK_PATHS in server/src/app.js. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="bodybuilder.xolnet.in" android:pathPrefix="/checkin/" />
+                <data android:scheme="https" android:host="bodybuilder.xolnet.in" android:pathPrefix="/g/" />
+                <data android:scheme="https" android:host="bodybuilder.xolnet.in" android:pathPrefix="/reset" />
+                <data android:scheme="https" android:host="bodybuilder.xolnet.in" android:pathPrefix="/settings" />
+                <data android:scheme="https" android:host="bodybuilder.xolnet.in" android:pathPrefix="/invoice/" />
+                <data android:scheme="https" android:host="bodybuilder.xolnet.in" android:pathPrefix="/login" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+
+    <!-- Permissions -->
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Camera: scanning the gym's entrance QR code (members) and membership cards (front desk). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+</manifest>

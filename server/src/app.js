@@ -493,6 +493,22 @@ export function createApp(db) {
   // The user guide (docs/manual) is a plain page with pictures, open to anyone: the Help links in the app point here.
   app.use('/guide', express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'manual')));
 
+  // Android / iOS app (mobile/, docs/MOBILE.md): these two files tell the phone that links to the pages below belong
+  // to the app, so an entrance QR code, a reset link or the return from a payment opens there instead of the browser.
+  // Until the settings exist the answer is an empty list, and links simply keep opening in the browser.
+  //   ANDROID_APP_CERT_SHA256  the app's signing fingerprints from Play Console, comma separated
+  //   APPLE_TEAM_ID            the 10-character Team ID from the Apple developer account
+  const APP_ID = 'in.xolnet.bodybuilder';
+  const APP_LINK_PATHS = ['/checkin/*', '/g/*', '/reset', '/settings', '/invoice/*', '/login']; // same list as AndroidManifest.xml and src/lib/native.ts
+  app.get('/.well-known/assetlinks.json', (req, res) => {
+    const prints = (process.env.ANDROID_APP_CERT_SHA256 || '').split(',').map((s) => s.trim().toUpperCase()).filter((s) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(s));
+    res.json(prints.length ? [{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: APP_ID, sha256_cert_fingerprints: prints } }] : []);
+  });
+  app.get('/.well-known/apple-app-site-association', (req, res) => {
+    const team = (process.env.APPLE_TEAM_ID || '').trim();
+    res.json({ applinks: { details: /^[A-Z0-9]{10}$/.test(team) ? [{ appIDs: [`${team}.${APP_ID}`], components: APP_LINK_PATHS.map((p) => ({ '/': p })) }] : [] } });
+  });
+
   // In production the same server also serves the built web app.
   const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist');
   if (fs.existsSync(path.join(dist, 'index.html'))) {

@@ -1,0 +1,29 @@
+{
+  "name": "bodybuilder-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Bodybuilder for Android and iOS: a Capacitor shell around https://bodybuilder.xolnet.in",
+  "scripts": {
+    "art": "node scripts/make-assets.mjs",
+    "assets": "node scripts/make-assets.mjs && capacitor-assets generate --ios --android --iconBackgroundColor #e9b949 --iconBackgroundColorDark #e9b949 --splashBackgroundColor #0a0b0d --splashBackgroundColorDark #0a0b0d",
+    "sync": "cap sync",
+    "android:open": "cap open android",
+    "ios:open": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/app": "^9.0.0",
+    "@capacitor/barcode-scanner": "^4.0.0",
+    "@capacitor/browser": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/ios": "^9.0.0",
+    "@capacitor/share": "^9.0.0",
+    "@capacitor/splash-screen": "^9.0.0",
+    "@capacitor/status-bar": "^9.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.0.0"
+  }
+}

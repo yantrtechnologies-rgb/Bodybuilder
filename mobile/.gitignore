@@ -1,0 +1,8 @@
+node_modules/
+# Signing keys and their passwords never go in the repo.
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+keystore.properties

@@ -756,3 +756,22 @@ test('35. Autopay: a mandate changes nothing until the signed webhook reports a 
   setAutopayApi(null);
   delete process.env.PLATFORM_RZP_WEBHOOK_SECRET;
 });
+
+test('36. Mobile app links: the phone is told which app owns the links only once the fingerprint and team are set', async () => {
+  const site = base.replace(/\/api$/, '');
+  const get = async (path) => (await fetch(site + path)).json();
+  assert.deepEqual(await get('/.well-known/assetlinks.json'), []);
+  assert.deepEqual((await get('/.well-known/apple-app-site-association')).applinks.details, []);
+
+  const print = Array(32).fill('AB').join(':');
+  process.env.ANDROID_APP_CERT_SHA256 = `${print.toLowerCase()}, not-a-fingerprint`;
+  process.env.APPLE_TEAM_ID = 'ABCDE12345';
+  const [link] = await get('/.well-known/assetlinks.json');
+  assert.equal(link.target.package_name, 'in.xolnet.bodybuilder');
+  assert.deepEqual(link.target.sha256_cert_fingerprints, [print], 'badly formed values are dropped');
+  const [detail] = (await get('/.well-known/apple-app-site-association')).applinks.details;
+  assert.deepEqual(detail.appIDs, ['ABCDE12345.in.xolnet.bodybuilder']);
+  assert.ok(detail.components.some((c) => c['/'] === '/checkin/*'));
+  delete process.env.ANDROID_APP_CERT_SHA256;
+  delete process.env.APPLE_TEAM_ID;
+});

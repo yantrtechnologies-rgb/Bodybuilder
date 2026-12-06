@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Bell, ChevronRight, CircleCheck, Flame, LogOut, QrCode, Wallet } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Bell, ChevronRight, CircleCheck, Flame, LogOut, QrCode, ScanLine, Wallet } from 'lucide-react';
 import { api } from '../../lib/api';
+import { appPath, canScan, scanCode, shareLink } from '../../lib/native';
 import { useApi, useAuth, useMeta, useToast } from '../../lib/ctx';
 import type { Attendance, Member, Notice, WeightEntry, Workout } from '../../lib/types';
 import { addDays, diffDays, fmtDate, fmtDateTime, fmtTime, fmtWeekday, memberStatus, monthStart, streak, today } from '../../lib/utils';
@@ -13,6 +14,14 @@ export default function MemberHome() {
   const { user, has, gym } = useAuth();
   const { gymName, money } = useMeta();
   const toast = useToast();
+  const navigate = useNavigate();
+  // The app only: scan the gym's entrance QR with the phone's camera, without leaving the app.
+  const scanEntrance = async () => {
+    const read = await scanCode('Point the camera at the QR code at the gym entrance');
+    if (!read) return;
+    const path = appPath(read);
+    if (path?.startsWith('/checkin/')) navigate(path); else toast('That is not a gym check-in code.', 'bad');
+  };
   const t = today();
   const coaching = has('coaching');
   const me = useApi<Member>(`/members/${user!.memberId}`);
@@ -93,6 +102,7 @@ export default function MemberHome() {
           <p className="font-semibold">{todayRow ? `Checked in at ${fmtTime(todayRow.checkIn)}` : 'Not checked in today'}</p>
           <p className="text-xs text-muted">{todayRow ? (todayRow.checkOut ? `Checked out at ${fmtTime(todayRow.checkOut)}` : 'Have a great session.') : 'Scan the QR code at the entrance with your phone camera, or show your membership card at the desk.'}</p>
         </div>
+        {!todayRow && canScan() && <Button onClick={scanEntrance}><ScanLine size={16} /> Scan</Button>}
         {todayRow && !todayRow.checkOut && <Button variant="outline" onClick={async () => { try { await api.put(`/attendance/${todayRow.id}/checkout`); toast('Checked out. See you next time!'); attendance.reload(); } catch (e) { toast((e as Error).message, 'bad'); } }}><LogOut size={16} /> Out</Button>}
       </section>
 
@@ -107,7 +117,7 @@ export default function MemberHome() {
 
       <section className="card flex flex-wrap items-center gap-x-4 gap-y-2 p-4 sm:p-5">
         <div className="min-w-0 flex-1 basis-48"><p className="font-semibold">Refer a friend{points.data?.balance ? <span className="ml-2 rounded-full bg-accent/15 px-2 py-0.5 text-xs text-accent">{points.data.balance} points</span> : null}</p><p className="text-xs text-muted">Share your link. When your friend joins, you earn loyalty points you can redeem at the gym.</p></div>
-        <Button size="sm" variant="outline" onClick={() => { const url = `${location.origin}/g/${gym?.slug}?ref=${m.code}`; if (navigator.share) navigator.share({ title: gymName, url }).catch(() => {}); else { navigator.clipboard?.writeText(url); toast('Your referral link is copied'); } }}>Share link</Button>
+        <Button size="sm" variant="outline" onClick={async () => { const url = `${location.origin}/g/${gym?.slug}?ref=${m.code}`; if (!(await shareLink(gymName, url))) { navigator.clipboard?.writeText(url); toast('Your referral link is copied'); } }}>Share link</Button>
       </section>
 
       <section className="card p-4 sm:p-5">

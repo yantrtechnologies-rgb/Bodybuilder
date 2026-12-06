@@ -1,5 +1,7 @@
-import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './lib/ctx';
+import { onAppLink } from './lib/native';
 import type { Role } from './lib/types';
 import { Loading } from './components/ui';
 import Layout from './components/Layout';
@@ -52,6 +54,9 @@ function Protected({ area, bare }: { area?: Area; bare?: boolean }) {
 }
 
 export default function App() {
+  // The Android / iOS app only: open a link that started or re-opened the app (entrance QR, reset link, payment return).
+  const navigate = useNavigate();
+  useEffect(() => onAppLink((path) => navigate(path)), [navigate]);
   return (
     <Routes>
       <Route path="/" element={<Landing />} />

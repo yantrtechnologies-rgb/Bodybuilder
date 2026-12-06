@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Eye, EyeOff, KeyRound, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { api } from '../../lib/api';
+import { isNativeApp } from '../../lib/native';
 import { applyBrand, useApi, useAuth, useMeta, useToast } from '../../lib/ctx';
 import type { Branch, GymSettings, Plan, Staff } from '../../lib/types';
 import Resource from '../../components/Resource';
@@ -186,7 +187,9 @@ function GymTabs({ tab }: { tab: Tab }) {
             <ul className="divide-y divide-line rounded-xl border border-line text-sm">{sub.payments.map((p) => <li key={p.paidAt} className="flex items-center justify-between gap-3 px-4 py-2.5"><span>{p.planName} · {p.cycle}<span className="block text-xs text-muted">{fmtDate(p.periodStart)} – {fmtDate(p.periodEnd)} · {p.method}</span></span><span className="font-semibold tabular-nums">₹{p.amount.toLocaleString('en-IN')}</span></li>)}</ul>
           </div>
         )}
-        {sub.payOnline ? <PayOnline sub={sub} reload={reload} /> : <p className="mt-4 text-xs text-muted">To renew or change plan, contact the platform team — subscription payments are recorded by them (online subscription payment is not connected yet).</p>}
+        {/* The Android / iOS app sells nothing: the stores do not allow a software plan to be bought there except through
+            their own billing, and do not allow pointing to another place to pay. Owners buy and renew on the website. */}
+        {sub.payOnline ? <PayOnline sub={sub} reload={reload} /> : !isNativeApp() && <p className="mt-4 text-xs text-muted">To renew or change plan, contact the platform team — subscription payments are recorded by them (online subscription payment is not connected yet).</p>}
       </section>
 
       <section className="card p-5">
@@ -432,7 +435,11 @@ function PayOnline({ sub, reload }: { sub: GymSettings['subscription']; reload: 
     try { await api.post('/gym/subscription/autopay/cancel'); toast('Autopay stopped'); reload(); } catch (err) { toast((err as Error).message, 'bad'); }
     setBusy('');
   };
-  const auto = sub.autopay;
+  // In the Android / iOS app only an autopay that is already running is shown, so it can be stopped: no prices,
+  // no way to pay or approve, and no mention of where to pay (store rules; see docs/MOBILE.md).
+  const inApp = isNativeApp();
+  const auto = inApp && sub.autopay?.status === 'created' ? null : sub.autopay;
+  if (inApp && !auto) return null;
   const firstDebit = sub.ends && sub.ends > new Date().toISOString().slice(0, 10) ? sub.ends : null;
   return (
     <div className="mt-4 space-y-4">
@@ -446,7 +453,7 @@ function PayOnline({ sub, reload }: { sub: GymSettings['subscription']; reload: 
           <p className="mt-1 text-xs text-muted">
             {auto.status === 'created' && `Not approved yet, so nothing will be taken. Approve it on Razorpay's page with UPI or a card${auto.firstCharge ? `; the first debit is on ${fmtDate(auto.firstCharge)}` : ''}.`}
             {auto.status === 'active' && `Razorpay takes the amount from your account on each renewal date${sub.ends ? ` (next: ${fmtDate(sub.ends)})` : ''} and your plan is extended automatically.`}
-            {(auto.status === 'pending' || auto.status === 'halted') && 'Your bank declined the debit. Pay once below to keep your plan running, then stop autopay and set it up again.'}
+            {(auto.status === 'pending' || auto.status === 'halted') && (inApp ? 'Your bank declined the debit.' : 'Your bank declined the debit. Pay once below to keep your plan running, then stop autopay and set it up again.')}
             {auto.status === 'paused' && 'No money is taken while autopay is paused.'}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -455,7 +462,7 @@ function PayOnline({ sub, reload }: { sub: GymSettings['subscription']; reload: 
           </div>
         </div>
       )}
-      <div className="rounded-xl border border-line p-4">
+      {!inApp && <div className="rounded-xl border border-line p-4">
         <p className="eyebrow mb-3">{sub.state === 'active' ? 'Extend or change plan' : 'Pay for your plan'}</p>
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Plan"><select className="input" value={chosen.id} onChange={(e) => setPlan(Number(e.target.value))}>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
@@ -465,7 +472,7 @@ function PayOnline({ sub, reload }: { sub: GymSettings['subscription']; reload: 
         </div>
         <p className="mt-3 text-xs text-muted">You pay on Razorpay's secure page. <span className="text-ink">Pay once</span> extends your plan by one {every} from its current end date as soon as the payment is confirmed, usually within a minute.{' '}
           {(!auto || auto.status === 'created') && <><span className="text-ink">Pay automatically</span> asks you to approve a mandate once (UPI Autopay or a card); after that {rupees(price)} is taken every {every} without you doing anything{firstDebit ? `, starting on ${fmtDate(firstDebit)} when your current ${sub.state === 'trial' ? 'trial' : 'period'} ends — Razorpay may take a small amount now to confirm the mandate and refund it` : ', starting now'}. You can stop it here at any time.</>}</p>
-      </div>
+      </div>}
     </div>
   );
 }

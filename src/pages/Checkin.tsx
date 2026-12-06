@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CircleCheck, CircleX } from 'lucide-react';
 import { api } from '../lib/api';
+import { buzz } from '../lib/native';
 import { useAuth } from '../lib/ctx';
 import type { Attendance } from '../lib/types';
 import { fmtTime } from '../lib/utils';
@@ -18,8 +19,8 @@ export default function Checkin() {
     if (user!.role !== 'member') return setState({ ok: false, message: 'This QR code is for members. Staff check members in from the Attendance page.' });
     let live = true;
     api.post<Attendance>('/attendance/self', { token })
-      .then((row) => live && setState({ ok: true, row }))
-      .catch((e: Error) => live && setState({ ok: false, message: e.message }));
+      .then((row) => { if (live) { setState({ ok: true, row }); buzz('SUCCESS'); } })
+      .catch((e: Error) => { if (live) { setState({ ok: false, message: e.message }); buzz('ERROR'); } });
     return () => { live = false; };
   }, [token, user]);
 

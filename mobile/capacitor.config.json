@@ -1,0 +1,33 @@
+{
+  "appId": "in.xolnet.bodybuilder",
+  "appName": "Bodybuilder",
+  "webDir": "www",
+  "backgroundColor": "#0a0b0d",
+  "server": {
+    "url": "https://bodybuilder.xolnet.in/login",
+    "cleartext": false,
+    "errorPath": "offline.html"
+  },
+  "android": {
+    "allowMixedContent": false
+  },
+  "ios": {
+    "contentInset": "never",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "backgroundColor": "#0a0b0d",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "backgroundColor": "#0a0b0d",
+      "style": "DARK",
+      "overlaysWebView": false
+    },
+    "SystemBars": {
+      "style": "DARK"
+    }
+  }
+}

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, Receipt, Wallet } from 'lucide-react';
 import { api } from '../../lib/api';
+import { openPaymentPage } from '../../lib/native';
 import { useApi, useMeta, useToast } from '../../lib/ctx';
 import type { GymSettings, Invoice, Payment } from '../../lib/types';
 import { fmtDate, today } from '../../lib/utils';
@@ -20,7 +21,13 @@ export default function MemberPayments() {
   // Opens the gym's payment page. The invoice turns "paid" here only after the gateway confirms it to the server.
   const payOnline = async (inv: Invoice) => {
     setBusy(inv.id);
-    try { window.location.href = (await api.post<{ url: string }>(`/invoices/${inv.id}/pay-link`)).url; } catch (e) { toast((e as Error).message, 'bad'); setBusy(null); }
+    try {
+      await openPaymentPage((await api.post<{ url: string }>(`/invoices/${inv.id}/pay-link`)).url);
+      // Only the Android / iOS app gets here (the payment page closed); a browser has left the site.
+      const refresh = () => { invoices.reload(); payments.reload(); };
+      refresh(); window.setTimeout(refresh, 5000); window.setTimeout(refresh, 15000);
+    } catch (e) { toast((e as Error).message, 'bad'); }
+    setBusy(null);
   };
 
   if (invoices.error) return <ErrorNote message={invoices.error} onRetry={invoices.reload} />;
