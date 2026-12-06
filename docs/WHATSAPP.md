@@ -2,7 +2,7 @@
 
 WhatsApp messages to customers go through Meta's **WhatsApp Business Platform (Cloud API)**. It is not the WhatsApp Business phone app. Business-initiated messages (reminders, receipts) may only be sent using **message templates that Meta has approved**, and each one is charged per message.
 
-**Status (2 December 2026):** the app side is built and tested with a stand-in sender. On Meta, the app **Bodybuilder** (ID 1940783316889862) exists under the verified business Xolnettechnologies, with a free test sender and the five templates below submitted for review. It has not sent a real message yet: that needs the access token, and the real sender number is still to be decided (see "Where things stand on Meta"). Decision taken: **one platform sender number for all gyms**.
+**Status (6 December 2026):** the app side is built and tested with a stand-in sender. On Meta, the app **Bodybuilder** (ID 1940783316889862) sits under the verified business Xolnettechnologies. The real sender **+91 98611 83558** was added and registered on 6 December 2026 in a new WhatsApp Business account named **Xolnet Technologies**; the same number is meant to serve Bodybuilder and Superstar customers, which is why it carries the company name. It has not sent a message yet. The five templates were submitted in the new account on 6 December 2026 (English, Utility) and are **in review** with Meta. Still to do: wait for the templates to be approved, add a payment method, create the permanent access token, and put the settings on the server. Decision taken: **one platform sender number for all gyms**.
 
 ## What is needed from Meta
 
@@ -46,9 +46,10 @@ Do **not** paste the access token into chat. Put it in the server's environment 
 | Meta app | Bodybuilder, ID `1940783316889862`, business Xolnettechnologies (verified) |
 | API-enabled WhatsApp account | "Test WhatsApp Business Account", ID `1112401951830781` — holds the five templates |
 | Test sender | +1 555 149 0675, phone number ID `1571497989373623` (can message up to five phones you add under API Setup) |
+| **Real sender** | **+91 98611 83558**, phone number ID `1450490104821668`, status Registered. WhatsApp Business account "Xolnet Technologies", ID `1192945046742776` (created 6 Dec 2026). Shared by Bodybuilder and Superstar. Holds the five Bodybuilder templates (in review since 6 Dec 2026) and Meta's sample `hello_world`. Superstar would need its own templates here. |
 | Your existing number | Already on a second WhatsApp account, "Xolnet Technologies" (ID `1802919950814970`, phone number ID `1530019906851159`), display name "Xolnet Technologies", status Offline. That account is the **phone-app kind**: Meta answers "WABA not allowed to manage templates" and it cannot send through the API. |
 
-To send from a real number, one of these has to happen:
+Option 1 below is what was done on 6 December 2026. The options that were considered for a real number:
 
 1. **Use a different number for Bodybuilder** (simplest). Any number that is not on WhatsApp; add it under the Bodybuilder app → WhatsApp → Step 2. Production setup → Add phone number, with display name "Bodybuilder". The Xolnet number and its chats stay as they are.
 2. **Move your existing number to the API.** Delete its account in the WhatsApp Business phone app (Settings → Account → Delete account), then add it as in option 1. The phone app stops working on that number and its chat history is lost; members would see the name it is registered with.
@@ -63,8 +64,8 @@ Set these on the server (locally: a `.env` file in the project folder, which is 
 | Setting | Value |
 |---|---|
 | `WHATSAPP_TOKEN` | item 3 |
-| `WHATSAPP_PHONE_NUMBER_ID` | item 1 |
-| `WHATSAPP_DISPLAY_NUMBER` | the sender number as members see it, e.g. `+91 90000 00000` |
+| `WHATSAPP_PHONE_NUMBER_ID` | item 1 — for the real sender: `1450490104821668` |
+| `WHATSAPP_DISPLAY_NUMBER` | the sender number as members see it: `+91 98611 83558` |
 | `WHATSAPP_APP_SECRET` | item 5 — needed for delivery receipts and STOP replies |
 | `WHATSAPP_VERIFY_TOKEN` | any long random string you make up |
 
